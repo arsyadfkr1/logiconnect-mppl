@@ -7,6 +7,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from './firebase';
+import { getUserFriendlyError } from './asyncError';
 
 /**
  * Menyimpan atau memperbarui satu dokumen di koleksi Cloud Firestore.
@@ -25,7 +26,10 @@ export async function saveDocument<T extends { id: string }>(
     );
     return true;
   } catch (err) {
-    console.warn(`[Firestore] Gagal menyimpan ${collectionName}/${item.id}:`, err);
+    console.error(
+      `[Firestore] Gagal menyimpan ${collectionName}/${item.id}:`,
+      getUserFriendlyError(err, 'Koneksi Firestore tidak tersedia.')
+    );
     return false;
   }
 }
@@ -41,7 +45,10 @@ export async function removeDocument(
     await deleteDoc(doc(db, collectionName, docId));
     return true;
   } catch (err) {
-    console.warn(`[Firestore] Gagal menghapus ${collectionName}/${docId}:`, err);
+    console.error(
+      `[Firestore] Gagal menghapus ${collectionName}/${docId}:`,
+      getUserFriendlyError(err, 'Koneksi Firestore tidak tersedia.')
+    );
     return false;
   }
 }
@@ -55,7 +62,10 @@ export async function fetchCollection<T>(collectionName: string): Promise<T[] | 
     if (snap.empty) return [];
     return snap.docs.map((d) => d.data() as T);
   } catch (err) {
-    console.warn(`[Firestore] Gagal memuat koleksi ${collectionName}:`, err);
+    console.error(
+      `[Firestore] Gagal memuat koleksi ${collectionName}:`,
+      getUserFriendlyError(err, 'Koneksi Firestore tidak tersedia.')
+    );
     return null;
   }
 }

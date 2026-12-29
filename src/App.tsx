@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { DashboardView } from './components/DashboardView';
@@ -13,7 +13,6 @@ import { AuthView } from './components/AuthView';
 import { BuyerPortalView } from './components/BuyerPortalView';
 import { DriverPortalView } from './components/DriverPortalView';
 import { AdminDispatcherView } from './components/AdminDispatcherView';
-import { AsyncStateBanner } from './components/AsyncStateBanner';
 import { uploadDeliveryProof } from './lib/storageService';
 import { saveDocument, removeDocument, fetchCollection } from './lib/firestoreService';
 import { showBrowserNotification } from './lib/notificationService';
@@ -221,25 +220,17 @@ export function App() {
   const [buyerSearchTrigger, setBuyerSearchTrigger] = useState<{ query: string; ts: number } | null>(null);
   const [driverSearchTrigger, setDriverSearchTrigger] = useState<{ query: string; ts: number } | null>(null);
   const [adminSearchTrigger, setAdminSearchTrigger] = useState<{ query: string; ts: number } | null>(null);
-  const [isInitialLoading, setIsInitialLoading] = useState(true);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const [syncRetryKey, setSyncRetryKey] = useState(0);
 
   // Sync awal dengan Cloud Firestore (muat data cloud atau seed otomatis jika masih kosong)
   useEffect(() => {
     let active = true;
-    setIsInitialLoading(true);
-    setSyncError(null);
     const syncCollection = async <T extends { id: string }>(
       name: string,
       initialData: T[],
       setter: (items: T[]) => void
     ) => {
       const cloudData = await fetchCollection<T>(name);
-      if (!active) return;
-      if (cloudData === null) {
-        throw new Error(`Data ${name} tidak dapat dimuat dari cloud.`);
-      }
+      if (!active || cloudData === null) return;
       if (cloudData.length > 0) {
         setter(cloudData);
       } else {
@@ -248,8 +239,7 @@ export function App() {
     };
 
     void (async () => {
-      try {
-        await Promise.all([
+      await Promise.all([
         syncCollection('buyerOrders', INITIAL_BUYER_ORDERS, setBuyerOrders),
         syncCollection('complaints', INITIAL_COMPLAINTS, setComplaints),
         syncCollection('deliveryStops', INITIAL_DELIVERY_STOPS, setDeliveryStops),
@@ -272,20 +262,13 @@ export function App() {
         syncCollection('notifications', INITIAL_NOTIFICATIONS, (items) => {
           setNotifications([...items].sort((a, b) => b.id.localeCompare(a.id)));
         }),
-        ]);
-      } catch (error) {
-        if (active) {
-          setSyncError(error instanceof Error ? error.message : 'Sinkronisasi data gagal.');
-        }
-      } finally {
-        if (active) setIsInitialLoading(false);
-      }
+      ]);
     })();
 
     return () => {
       active = false;
     };
-  }, [syncRetryKey]);
+  }, []);
 
   const handleAddWaybill = (newWaybill: Waybill) => {
     setWaybills((prev) => [newWaybill, ...prev]);
@@ -1183,12 +1166,6 @@ export function App() {
             setAdminSubTab('master_orders');
           }
         }}
-      />
-
-      <AsyncStateBanner
-        isLoading={isInitialLoading}
-        error={syncError}
-        onRetry={() => setSyncRetryKey((key) => key + 1)}
       />
 
       <div className="flex-1 flex flex-col lg:flex-row">
