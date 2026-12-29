@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import { 
   LayoutDashboard, 
   Truck, 
@@ -918,6 +918,26 @@ export const AdminDispatcherView: React.FC<AdminDispatcherViewProps> = ({
                   {orderStatusHistory.length} Log
                 </span>
               </div>
+
+              {driverLocations.length > 0 && (
+                <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                  <iframe
+                    title="Peta lokasi GPS driver terakhir"
+                    className="h-72 w-full border-0"
+                    loading="lazy"
+                    src={`https://www.openstreetmap.org/export/embed.html?bbox=${driverLocations[0].longitude - 0.03}%2C${driverLocations[0].latitude - 0.03}%2C${driverLocations[0].longitude + 0.03}%2C${driverLocations[0].latitude + 0.03}&layer=mapnik&marker=${driverLocations[0].latitude}%2C${driverLocations[0].longitude}`}
+                  />
+                  <a
+                    href={`https://www.openstreetmap.org/?mlat=${driverLocations[0].latitude}&mlon=${driverLocations[0].longitude}#map=14/${driverLocations[0].latitude}/${driverLocations[0].longitude}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="block bg-slate-50 px-3 py-2 text-right text-[11px] font-bold text-emerald-700 hover:bg-emerald-50"
+                  >
+                    Buka lokasi di OpenStreetMap
+                  </a>
+                </div>
+              )}
+
               <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
                 {orderStatusHistory.length === 0 ? (
                   <p className="text-xs text-slate-400">Belum ada riwayat perubahan status.</p>

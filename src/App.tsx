@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { DashboardView } from './components/DashboardView';
@@ -286,6 +286,33 @@ export function App() {
       active = false;
     };
   }, [syncRetryKey]);
+
+  useEffect(() => {
+    const driverProfile = userProfiles.find((user) => user.role === 'driver');
+    if (!driverProfile?.isOnline || !navigator.geolocation) return;
+
+    const watchId = navigator.geolocation.watchPosition(
+      (position) => {
+        const loc: DriverLocationRecord = {
+          id: `loc-${Date.now()}`,
+          driverId: driverProfile.id,
+          driverName: driverProfile.name,
+          vehiclePlate: driverProfile.vehiclePlate || 'BE 8812 AM',
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          locationLabel: 'Lokasi GPS realtime driver',
+          recordedAt: new Date().toLocaleString('id-ID'),
+        };
+
+        setDriverLocations((previous) => [loc, ...previous].slice(0, 100));
+        void saveDocument('driverLocations', loc);
+      },
+      (error) => console.warn('[GPS] Gagal membaca lokasi driver:', error.message),
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+    );
+
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [userProfiles]);
 
   const handleAddWaybill = (newWaybill: Waybill) => {
     setWaybills((prev) => [newWaybill, ...prev]);
@@ -633,6 +660,28 @@ export function App() {
   const handleToggleDriverOnline = (isOnline: boolean) => {
     handleSaveUserProfile('driver', { isOnline });
     const driverProfile = userProfiles.find((u) => u.role === 'driver');
+
+    if (isOnline && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          const loc: DriverLocationRecord = {
+            id: `loc-${Date.now()}`,
+            driverId: driverProfile?.id || 'usr-driver-01',
+            driverName: driverProfile?.name || 'Bambang Supriyanto',
+            vehiclePlate: driverProfile?.vehiclePlate || 'BE 8812 AM',
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+            locationLabel: 'Lokasi GPS terkini driver',
+            recordedAt: new Date().toLocaleString('id-ID'),
+          };
+          setDriverLocations((previous) => [loc, ...previous]);
+          void saveDocument('driverLocations', loc);
+        },
+        (error) => console.warn('[GPS] Izin lokasi ditolak atau tidak tersedia:', error.message),
+        { enableHighAccuracy: true, timeout: 15000 }
+      );
+    }
+
     const loc: DriverLocationRecord = {
       id: `loc-${Date.now()}`,
       driverId: driverProfile?.id || 'usr-driver-01',
