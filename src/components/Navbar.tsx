@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   Truck, 
   Bell, 
@@ -18,6 +18,11 @@ import {
   User
 } from 'lucide-react';
 import { UserRole, SystemNotification } from '../types';
+import {
+  getBrowserNotificationPermission,
+  registerNotificationServiceWorker,
+  requestBrowserNotificationPermission,
+} from '../lib/notificationService';
 
 interface NavbarProps {
   currentRole: UserRole;
@@ -46,6 +51,18 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [showRoleDropdown, setShowRoleDropdown] = useState(false);
   const [showNotifDropdown, setShowNotifDropdown] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [notificationPermission, setNotificationPermission] = useState<
+    ReturnType<typeof getBrowserNotificationPermission>
+  >(getBrowserNotificationPermission());
+
+  useEffect(() => {
+    void registerNotificationServiceWorker();
+  }, []);
+
+  const enableNotifications = async () => {
+    const permission = await requestBrowserNotificationPermission();
+    setNotificationPermission(permission);
+  };
 
   const searchPlaceholder =
     activeTab === 'buyer' || currentRole === 'Pelanggan (Buyer)'
@@ -190,6 +207,15 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Notifications Dropdown */}
           <div className="relative">
+            {notificationPermission !== 'granted' && notificationPermission !== 'unsupported' && (
+              <button
+                onClick={() => void enableNotifications()}
+                className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition-all"
+                title="Aktifkan browser push notification"
+              >
+                Aktifkan Notifikasi
+              </button>
+            )}
             <button
               onClick={() => {
                 setShowNotifDropdown(!showNotifDropdown);

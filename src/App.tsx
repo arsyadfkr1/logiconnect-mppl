@@ -15,6 +15,7 @@ import { DriverPortalView } from './components/DriverPortalView';
 import { AdminDispatcherView } from './components/AdminDispatcherView';
 import { uploadDeliveryProof } from './lib/storageService';
 import { saveDocument, removeDocument, fetchCollection } from './lib/firestoreService';
+import { showBrowserNotification } from './lib/notificationService';
 
 import type { 
   UserRole, 
@@ -185,6 +186,7 @@ export function App() {
   const pushNotification = (notif: SystemNotification) => {
     setNotifications((prev) => [notif, ...prev]);
     void saveDocument('notifications', notif);
+    void showBrowserNotification(notif.title, notif.message, notif.linkTab);
   };
 
   const logOrderStatusHistory = (
@@ -512,7 +514,7 @@ export function App() {
     };
     setDeliveryStops((prev) => [...prev, newStop]);
 
-    const newNotif: SystemNotification = {
+    pushNotification({
       id: `notif-${Date.now()}`,
       title: `Pesanan Baru: ${newOrder.receiptNumber}`,
       message: `Order muatan ${newOrder.cargoName} (${newOrder.cargoWeightKg} Kg) telah dibuat oleh ${newOrder.senderName}.`,
@@ -520,8 +522,7 @@ export function App() {
       timestamp: 'Baru saja',
       read: false,
       linkTab: 'admin',
-    };
-    setNotifications((prev) => [newNotif, ...prev]);
+    });
   };
 
   const handleCancelBuyerOrder = (orderId: string, reason: string) => {
@@ -550,16 +551,15 @@ export function App() {
   const handleAddComplaint = (newComplaint: ComplaintTicket) => {
     setComplaints((prev) => [newComplaint, ...prev]);
     void saveDocument('complaints', newComplaint);
-    const newNotif: SystemNotification = {
+    pushNotification({
       id: `notif-${Date.now()}`,
-      title: `Tiket Komplain Baru: ${newComplaint.ticketNumber}`,
-      message: `Kendala ${newComplaint.complaintType} untuk resi ${newComplaint.receiptNumber} telah dicatat.`,
+      title: `Komplain Diperbarui: ${newComplaint.ticketNumber}`,
+      message: `Kendala ${newComplaint.complaintType} untuk resi ${newComplaint.receiptNumber} kini berstatus ${newComplaint.status}.`,
       type: 'warning',
       timestamp: 'Baru saja',
       read: false,
       linkTab: 'buyer',
-    };
-    setNotifications((prev) => [newNotif, ...prev]);
+    });
   };
 
   // ----------------------------------------------------
@@ -756,7 +756,7 @@ export function App() {
         })
       );
     }
-    const newNotif: SystemNotification = {
+    pushNotification({
       id: `notif-${Date.now()}`,
       title: `Update Pengantaran: ${status}`,
       message: failedReason ? `Gagal diantar karena: ${failedReason}` : `Driver mengonfirmasi status ${status}.`,
@@ -764,8 +764,7 @@ export function App() {
       timestamp: 'Baru saja',
       read: false,
       linkTab: 'driver',
-    };
-    setNotifications((prev) => [newNotif, ...prev]);
+    });
   };
 
   const handleUpdatePartialDelivery = (stopId: string, percentage: number) => {
@@ -823,7 +822,7 @@ export function App() {
         });
       })();
     }
-    const newNotif: SystemNotification = {
+    pushNotification({
       id: `notif-${Date.now()}`,
       title: `Bukti Serah Terima: ${proofStatus}`,
       message: `Penerima memverifikasi pengiriman barang (${proofStatus}).`,
@@ -831,8 +830,7 @@ export function App() {
       timestamp: 'Baru saja',
       read: false,
       linkTab: 'buyer',
-    };
-    setNotifications((prev) => [newNotif, ...prev]);
+    });
   };
 
   // ----------------------------------------------------
@@ -908,7 +906,7 @@ export function App() {
         })
       );
     }
-    const newNotif: SystemNotification = {
+    pushNotification({
       id: `notif-${Date.now()}`,
       title: `Dispatch Berhasil: ${fleetPlate}`,
       message: `Pesanan telah ditempatkan pada armada ${fleetPlate}.`,
@@ -916,8 +914,7 @@ export function App() {
       timestamp: 'Baru saja',
       read: false,
       linkTab: 'admin',
-    };
-    setNotifications((prev) => [newNotif, ...prev]);
+    });
   };
 
   const handleAccWaybill = (orderId: string) => {
