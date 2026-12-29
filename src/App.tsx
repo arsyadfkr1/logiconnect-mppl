@@ -13,6 +13,7 @@ import { AuthView } from './components/AuthView';
 import { BuyerPortalView } from './components/BuyerPortalView';
 import { DriverPortalView } from './components/DriverPortalView';
 import { AdminDispatcherView } from './components/AdminDispatcherView';
+import { AsyncStateBanner } from './components/AsyncStateBanner';
 import { uploadDeliveryProof } from './lib/storageService';
 import { saveDocument, removeDocument, fetchCollection } from './lib/firestoreService';
 import { showBrowserNotification } from './lib/notificationService';
@@ -220,17 +221,25 @@ export function App() {
   const [buyerSearchTrigger, setBuyerSearchTrigger] = useState<{ query: string; ts: number } | null>(null);
   const [driverSearchTrigger, setDriverSearchTrigger] = useState<{ query: string; ts: number } | null>(null);
   const [adminSearchTrigger, setAdminSearchTrigger] = useState<{ query: string; ts: number } | null>(null);
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncRetryKey, setSyncRetryKey] = useState(0);
 
   // Sync awal dengan Cloud Firestore (muat data cloud atau seed otomatis jika masih kosong)
   useEffect(() => {
     let active = true;
+    setIsInitialLoading(true);
+    setSyncError(null);
     const syncCollection = async <T extends { id: string }>(
       name: string,
       initialData: T[],
       setter: (items: T[]) => void
     ) => {
       const cloudData = await fetchCollection<T>(name);
-      if (!active || cloudData === null) return;
+      if (!active) return;
+      if (cloudData === null) {
+        throw new Error(`Data ${name} tidak dapat dimuat dari cloud.`);
+      }
       if (cloudData.length > 0) {
         setter(cloudData);
       } else {
@@ -239,7 +248,8 @@ export function App() {
     };
 
     void (async () => {
-      await Promise.all([
+      try {
+        await Promise.all([
         syncCollection('buyerOrders', INITIAL_BUYER_ORDERS, setBuyerOrders),
         syncCollection('complaints', INITIAL_COMPLAINTS, setComplaints),
         syncCollection('deliveryStops', INITIAL_DELIVERY_STOPS, setDeliveryStops),
@@ -262,13 +272,20 @@ export function App() {
         syncCollection('notifications', INITIAL_NOTIFICATIONS, (items) => {
           setNotifications([...items].sort((a, b) => b.id.localeCompare(a.id)));
         }),
-      ]);
+        ]);
+      } catch (error) {
+        if (active) {
+          setSyncError(error instanceof Error ? error.message : 'Sinkronisasi data gagal.');
+        }
+      } finally {
+        if (active) setIsInitialLoading(false);
+      }
     })();
 
     return () => {
       active = false;
     };
-  }, []);
+  }, [syncRetryKey]);
 
   const handleAddWaybill = (newWaybill: Waybill) => {
     setWaybills((prev) => [newWaybill, ...prev]);
@@ -793,35 +810,44 @@ export function App() {
     }
   };
 
-  const handleUploadProof = (stopId: string, proofUrl: string, proofStatus: 'Accepted' | 'Declined') => {
-    setDeliveryStops((prev) =>
-      prev.map((s) => (s.id === stopId ? { ...s, proofPhotoUrl: proofUrl, proofStatus, status: proofStatus === 'Accepted' ? 'Pesanan Diantar' : s.status } : s))
-    );
+  const handleUploadProof = async (
+    stopId: string,
+    proofFile: File,
+    proofStatus: 'Accepted' | 'Declined'
+  ): Promise<void> => {
     const stop = deliveryStops.find((s) => s.id === stopId);
-    if (stop) {
-      setBuyerOrders((prev) =>
-        prev.map((o) => (o.receiptNumber === stop.receiptNumber ? { ...o, proofPhotoUrl: proofUrl, proofStatus, status: proofStatus === 'Accepted' ? 'Delivered' : o.status } : o))
-      );
-      void (async () => {
-        const finalUrl = proofUrl.startsWith('data:')
-          ? (await uploadDeliveryProof(stop.orderId, proofUrl)).url
-          : proofUrl;
-        if (finalUrl !== proofUrl) {
-          setDeliveryStops((prev) =>
-            prev.map((s) => (s.id === stopId ? { ...s, proofPhotoUrl: finalUrl } : s))
-          );
-          setBuyerOrders((prev) =>
-            prev.map((o) => (o.receiptNumber === stop.receiptNumber ? { ...o, proofPhotoUrl: finalUrl } : o))
-          );
-        }
-        await saveDocument('deliveryStops', {
-          ...stop,
-          proofPhotoUrl: finalUrl,
-          proofStatus,
-          status: proofStatus === 'Accepted' ? 'Pesanan Diantar' : stop.status,
-        });
-      })();
+    if (!stop) {
+      throw new Error('Titik pengantaran tidak ditemukan.');
     }
+
+    const uploadedProof = await uploadDeliveryProof(stop.orderId, proofFile);
+    const nextStop: DriverDeliveryStop = {
+      ...stop,
+      proofPhotoUrl: uploadedProof.url,
+      proofStatus,
+      status: proofStatus === 'Accepted' ? 'Pesanan Diantar' : stop.status,
+    };
+    const saved = await saveDocument('deliveryStops', nextStop);
+    if (!saved) {
+      throw new Error('Foto berhasil diunggah, tetapi data POD gagal disimpan.');
+    }
+
+    setDeliveryStops((prev) =>
+      prev.map((s) => (s.id === stopId ? nextStop : s))
+    );
+    setBuyerOrders((prev) =>
+      prev.map((o) => (
+        o.receiptNumber === stop.receiptNumber
+          ? {
+              ...o,
+              proofPhotoUrl: uploadedProof.url,
+              proofStatus,
+              status: proofStatus === 'Accepted' ? 'Delivered' : o.status,
+            }
+          : o
+      ))
+    );
+
     pushNotification({
       id: `notif-${Date.now()}`,
       title: `Bukti Serah Terima: ${proofStatus}`,
@@ -1166,6 +1192,12 @@ export function App() {
             setAdminSubTab('master_orders');
           }
         }}
+      />
+
+      <AsyncStateBanner
+        isLoading={isInitialLoading}
+        error={syncError}
+        onRetry={() => setSyncRetryKey((key) => key + 1)}
       />
 
       <div className="flex-1 flex flex-col lg:flex-row">
