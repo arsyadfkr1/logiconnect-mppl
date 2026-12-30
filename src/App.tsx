@@ -881,7 +881,11 @@ export function App() {
   const handleUploadProof = async (
     stopId: string,
     proofFile: File,
-    proofStatus: 'Accepted' | 'Declined'
+    proofStatus: 'Accepted' | 'Declined',
+    meta?: {
+      deliveryGps?: { lat: number; lng: number; capturedAt: string };
+      recipientSignatureUrl?: string;
+    }
   ): Promise<void> => {
     const stop = deliveryStops.find((s) => s.id === stopId);
     if (!stop) {
@@ -893,6 +897,9 @@ export function App() {
       ...stop,
       proofPhotoUrl: uploadedProof.url,
       proofStatus,
+      deliveryGps: meta?.deliveryGps,
+      recipientSignatureUrl: meta?.recipientSignatureUrl,
+      proofVerifiedByAdmin: 'Pending',
       status: proofStatus === 'Accepted' ? 'Pesanan Diantar' : stop.status,
     };
     const saved = await saveDocument('deliveryStops', nextStop);
@@ -904,26 +911,79 @@ export function App() {
       prev.map((s) => (s.id === stopId ? nextStop : s))
     );
     setBuyerOrders((prev) =>
-      prev.map((o) => (
-        o.receiptNumber === stop.receiptNumber
-          ? {
-              ...o,
-              proofPhotoUrl: uploadedProof.url,
-              proofStatus,
-              status: proofStatus === 'Accepted' ? 'Delivered' : o.status,
-            }
-          : o
-      ))
+      prev.map((o) => {
+        if (o.receiptNumber !== stop.receiptNumber) return o;
+        const nextOrder: BuyerOrder = {
+          ...o,
+          proofPhotoUrl: uploadedProof.url,
+          proofStatus,
+          deliveryGps: meta?.deliveryGps,
+          recipientSignatureUrl: meta?.recipientSignatureUrl,
+          proofVerifiedByAdmin: 'Pending',
+          status: proofStatus === 'Accepted' ? 'Delivered' : o.status,
+        };
+        void saveDocument('buyerOrders', nextOrder);
+        return nextOrder;
+      })
     );
 
     pushNotification({
       id: `notif-${Date.now()}`,
       title: `Bukti Serah Terima: ${proofStatus}`,
-      message: `Penerima memverifikasi pengiriman barang (${proofStatus}).`,
+      message: `Penerima memverifikasi pengiriman barang (${proofStatus}). Menunggu verifikasi Admin.`,
       type: proofStatus === 'Accepted' ? 'success' : 'warning',
       timestamp: 'Baru saja',
       read: false,
       linkTab: 'buyer',
+    });
+  };
+
+  const handleVerifyDeliveryProof = (
+    orderId: string,
+    decision: 'Verified' | 'Rejected',
+    note?: string
+  ) => {
+    const targetOrder = buyerOrders.find((o) => o.id === orderId);
+    if (!targetOrder) return;
+
+    setBuyerOrders((prev) =>
+      prev.map((o) => {
+        if (o.id !== orderId) return o;
+        const next: BuyerOrder = {
+          ...o,
+          proofVerifiedByAdmin: decision,
+          proofAdminNote:
+            note ||
+            (decision === 'Verified'
+              ? 'Bukti POD sah & sesuai.'
+              : 'Bukti POD ditolak, mohon unggah ulang.'),
+        };
+        void saveDocument('buyerOrders', next);
+        return next;
+      })
+    );
+
+    setDeliveryStops((prev) =>
+      prev.map((s) => {
+        if (s.receiptNumber !== targetOrder.receiptNumber) return s;
+        const next: DriverDeliveryStop = {
+          ...s,
+          proofVerifiedByAdmin: decision,
+          proofAdminNote: note,
+        };
+        void saveDocument('deliveryStops', next);
+        return next;
+      })
+    );
+
+    pushNotification({
+      id: `notif-${Date.now()}`,
+      title: `Verifikasi POD Admin: ${decision === 'Verified' ? 'Disetujui' : 'Ditolak'}`,
+      message: `Bukti pengiriman ${targetOrder.receiptNumber} telah ditandai ${decision}.`,
+      type: decision === 'Verified' ? 'success' : 'warning',
+      timestamp: 'Baru saja',
+      read: false,
+      linkTab: 'admin',
     });
   };
 
@@ -1450,6 +1510,7 @@ export function App() {
               onAcceptCancelOrder={handleAcceptCancelOrder}
               onDeclineCancelOrder={handleDeclineCancelOrder}
               onDispatchOrderToFleet={handleDispatchOrderToFleet}
+              onVerifyDeliveryProof={handleVerifyDeliveryProof}
               onAccWaybill={handleAccWaybill}
               onUpdateTariff={handleUpdateTariff}
               onAddTariff={handleAddTariff}
