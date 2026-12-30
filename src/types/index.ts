@@ -55,6 +55,11 @@ export interface BuyerOrder {
   partialPercentage?: number; // Pengiriman parsial (%)
   proofPhotoUrl?: string; // Bukti pengiriman kamera driver
   proofStatus?: 'Accepted' | 'Declined';
+  deliveryGps?: { lat: number; lng: number; capturedAt: string };
+  recipientSignatureUrl?: string;
+  failedReason?: string;
+  proofVerifiedByAdmin?: 'Pending' | 'Verified' | 'Rejected';
+  proofAdminNote?: string;
   paymentStatus?: 'pending' | 'paid' | 'expired';
   paymentExpiresAt?: string; // Batas waktu pembayaran untuk automasi auto-cancel
 }
@@ -94,6 +99,10 @@ export interface DriverDeliveryStop {
   completionPercentage: number; // Pengiriman parsial (%)
   proofPhotoUrl?: string; // Bukti foto pengiriman
   proofStatus?: 'Accepted' | 'Declined';
+  deliveryGps?: { lat: number; lng: number; capturedAt: string };
+  recipientSignatureUrl?: string;
+  proofVerifiedByAdmin?: 'Pending' | 'Verified' | 'Rejected';
+  proofAdminNote?: string;
   warehouseLoaded: boolean; // Konfirmasi muatan gudang ke truk
 }
 
