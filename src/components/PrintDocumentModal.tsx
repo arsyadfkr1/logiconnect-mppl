@@ -1,4 +1,4 @@
-import React from 'react';
+﻿import React from 'react';
 import { Printer, X, ShieldCheck, QrCode, CheckCircle2, Truck, Building2, Leaf, BarChart3 } from 'lucide-react';
 import { Waybill, PurchaseOrder, Supplier } from '../types';
 import { formatIDR } from '../utils/formatters';
@@ -46,7 +46,7 @@ export const PrintDocumentModal: React.FC<PrintDocumentModalProps> = ({
       </div>
 
       {/* Printable Sheet */}
-      <div className="w-full max-w-4xl bg-white text-slate-900 rounded-xl shadow-2xl p-8 my-auto font-sans print:shadow-none print:w-full print:p-0 print:m-0 print:rounded-none">
+      <div className="print-document w-full max-w-4xl bg-white text-slate-900 rounded-xl shadow-2xl p-8 my-auto font-sans print:shadow-none print:w-full print:p-0 print:m-0 print:rounded-none">
         {/* CASE 1: PRINT DIGITAL SURAT JALAN */}
         {type === 'waybill' && waybillData && (
           <div className="space-y-6">

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import { 
   Package, 
   MapPin, 
@@ -1927,7 +1927,7 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
       ========================================================================= */}
       {printModalOrder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="w-full max-w-lg bg-white rounded-2xl p-6 sm:p-7 border border-slate-200 shadow-2xl space-y-6">
+          <div className="print-document w-full max-w-lg bg-white rounded-2xl p-6 sm:p-7 border border-slate-200 shadow-2xl space-y-6">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div className="flex items-center gap-2">
                 <img src="/logoMPPL.png" alt="LogiConnect" className="w-8 h-8 object-contain" />
@@ -1948,8 +1948,12 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
                   <span className="text-[10px] text-slate-500">NO. RESI RESMI</span>
                   <p className="text-base font-black text-slate-900">{printModalOrder.receiptNumber}</p>
                 </div>
-                <div className="w-14 h-14 bg-white p-1 rounded-lg border border-slate-300 flex items-center justify-center">
-                  <QrCode className="w-12 h-12 text-slate-900" />
+                <div className="w-16 h-16 bg-white p-1 rounded-lg border border-slate-300 flex items-center justify-center">
+                  <img
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(`${window.location.origin}/?track=${encodeURIComponent(printModalOrder.receiptNumber)}`)}`}
+                    alt={`QR verifikasi ${printModalOrder.receiptNumber}`}
+                    className="h-14 w-14 object-contain"
+                  />
                 </div>
               </div>
 
@@ -1986,7 +1990,7 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-3">
+            <div className="print-actions flex items-center justify-between gap-3">
               <button
                 onClick={() => setPrintModalOrder(null)}
                 className="py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition-colors"

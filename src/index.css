@@ -1,4 +1,4 @@
-@import "tailwindcss";
+﻿@import "tailwindcss";
 
 html {
   scroll-behavior: smooth;
@@ -6,6 +6,48 @@ html {
 
 body {
   @apply bg-slate-50 text-slate-900 overflow-x-hidden;
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+
+  body * {
+    visibility: hidden;
+  }
+
+  .print-document,
+  .print-document * {
+    visibility: visible;
+  }
+
+  .print-document {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    min-height: 100vh;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: #ffffff;
+  }
+
+  .print-document .print-actions,
+  .print-document button,
+  .print-document a {
+    display: none !important;
+  }
+
+  .print-document img {
+    print-color-adjust: exact;
+  }
+
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
 }
 
 /* Custom Scrollbars */
