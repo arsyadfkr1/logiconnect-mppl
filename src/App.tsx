@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { DashboardView } from './components/DashboardView';
@@ -17,6 +17,12 @@ import { AsyncStateBanner } from './components/AsyncStateBanner';
 import { uploadDeliveryProof } from './lib/storageService';
 import { saveDocument, removeDocument, fetchCollection } from './lib/firestoreService';
 import { showBrowserNotification } from './lib/notificationService';
+import {
+  validateVehicleCapacity,
+  checkScheduleConflict,
+  DISPATCH_SCHEDULE_SLOTS,
+  DEFAULT_WAREHOUSES,
+} from './lib/dispatchEngine';
 
 import type { 
   UserRole, 
@@ -40,7 +46,8 @@ import type {
   VehicleInspectionRecord,
   OrderStatusHistoryEntry,
   ReturnRequest,
-  DriverLocationRecord
+  DriverLocationRecord,
+  DispatchRecord
 } from './types';
 
 const INITIAL_USER_PROFILES: UserProfileRecord[] = [
@@ -183,6 +190,7 @@ export function App() {
   const [orderStatusHistory, setOrderStatusHistory] = useState<OrderStatusHistoryEntry[]>(INITIAL_ORDER_HISTORY);
   const [returnRequests, setReturnRequests] = useState<ReturnRequest[]>(INITIAL_RETURNS);
   const [driverLocations, setDriverLocations] = useState<DriverLocationRecord[]>(INITIAL_DRIVER_LOCATIONS);
+  const [dispatchHistory, setDispatchHistory] = useState<DispatchRecord[]>([]);
 
   const pushNotification = (notif: SystemNotification) => {
     setNotifications((prev) => [notif, ...prev]);
@@ -269,6 +277,9 @@ export function App() {
         syncCollection('driverLocations', INITIAL_DRIVER_LOCATIONS, (items) => {
           setDriverLocations([...items].sort((a, b) => b.id.localeCompare(a.id)));
         }),
+        syncCollection('dispatchHistory', [] as DispatchRecord[], (items) => {
+          setDispatchHistory([...items].sort((a, b) => b.id.localeCompare(a.id)));
+        }),
         syncCollection('notifications', INITIAL_NOTIFICATIONS, (items) => {
           setNotifications([...items].sort((a, b) => b.id.localeCompare(a.id)));
         }),
@@ -307,8 +318,14 @@ export function App() {
         setDriverLocations((previous) => [loc, ...previous].slice(0, 100));
         void saveDocument('driverLocations', loc);
       },
-      (error) => console.warn('[GPS] Gagal membaca lokasi driver:', error.message),
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+      (error) => {
+        console.warn('[GPS] Gagal membaca lokasi driver:', error.message);
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 5000,
+        timeout: 15000,
+      }
     );
 
     return () => navigator.geolocation.clearWatch(watchId);
@@ -677,7 +694,9 @@ export function App() {
           setDriverLocations((previous) => [loc, ...previous]);
           void saveDocument('driverLocations', loc);
         },
-        (error) => console.warn('[GPS] Izin lokasi ditolak atau tidak tersedia:', error.message),
+        (error) => {
+          console.warn('[GPS] Izin lokasi ditolak atau tidak tersedia:', error.message);
+        },
         { enableHighAccuracy: true, timeout: 15000 }
       );
     }
@@ -957,39 +976,149 @@ export function App() {
     setNotifications((prev) => [newNotif, ...prev]);
   };
 
-  const handleDispatchOrderToFleet = (orderId: string, fleetPlate: string) => {
+  const handleDispatchOrderToFleet = (
+    orderId: string,
+    fleetPlate: string,
+    options?: {
+      scheduleSlot?: string;
+      warehouse?: string;
+      assignmentMode?: 'Manual' | 'Otomatis';
+      reason?: string;
+    }
+  ): { ok: boolean; error?: string } => {
+    const order = buyerOrders.find((o) => o.id === orderId);
+    const fleet = masterFleets.find((f) => f.plateNumber === fleetPlate);
+    if (!order || !fleet) {
+      return { ok: false, error: 'Pesanan atau armada tidak ditemukan.' };
+    }
+
+    const scheduleSlot = options?.scheduleSlot || DISPATCH_SCHEDULE_SLOTS[0];
+    const warehouse = options?.warehouse || DEFAULT_WAREHOUSES[0];
+    const assignmentMode = options?.assignmentMode || 'Manual';
+    const nowLabel = new Date().toLocaleString('id-ID', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }) + ' WIB';
+
+    const capCheck = validateVehicleCapacity(fleet, order.cargoWeightKg);
+    const conflictCheck = checkScheduleConflict(
+      fleet.plateNumber,
+      warehouse,
+      scheduleSlot,
+      buyerOrders,
+      dispatchHistory,
+      order.id
+    );
+
+    if (!capCheck.valid || conflictCheck.hasConflict) {
+      const errorMsg = !capCheck.valid
+        ? capCheck.reason || 'Kapasitas kendaraan tidak mencukupi.'
+        : conflictCheck.reason || 'Bentrok jadwal armada atau gudang.';
+
+      const rejectedRecord: DispatchRecord = {
+        id: `dsp-${Date.now()}`,
+        orderId: order.id,
+        receiptNumber: order.receiptNumber,
+        fleetId: fleet.id,
+        fleetPlate: fleet.plateNumber,
+        vehicleType: fleet.vehicleType,
+        driverName: fleet.driverName,
+        warehouse,
+        scheduleSlot,
+        cargoWeightKg: order.cargoWeightKg,
+        loadAfterKg: capCheck.projectedLoadKg,
+        maxCapacityKg: fleet.maxCapacityKg,
+        assignmentMode,
+        reason: errorMsg,
+        dispatchedAt: nowLabel,
+        dispatchedBy: currentRole,
+        status: 'Ditolak',
+      };
+      setDispatchHistory((prev) => [rejectedRecord, ...prev]);
+      void saveDocument('dispatchHistory', rejectedRecord);
+
+      pushNotification({
+        id: `notif-${Date.now()}`,
+        title: `Dispatch Ditolak: ${fleet.plateNumber}`,
+        message: errorMsg,
+        type: 'warning',
+        timestamp: 'Baru saja',
+        read: false,
+        linkTab: 'admin',
+      });
+      return { ok: false, error: errorMsg };
+    }
+
+    const updatedOrder: BuyerOrder = {
+      ...order,
+      assignedFleetPlate: fleet.plateNumber,
+      assignedDriverName: fleet.driverName,
+      dispatchScheduleSlot: scheduleSlot,
+      originWarehouse: warehouse,
+      status: 'Dispatched',
+    };
     setBuyerOrders((prev) =>
       prev.map((o) => {
         if (o.id === orderId) {
-          const next: BuyerOrder = { ...o, assignedFleetPlate: fleetPlate, status: 'Dispatched' };
-          void saveDocument('buyerOrders', next);
-          return next;
+          void saveDocument('buyerOrders', updatedOrder);
+          return updatedOrder;
         }
         return o;
       })
     );
-    const order = buyerOrders.find((o) => o.id === orderId);
-    if (order) {
-      setMasterFleets((prev) =>
-        prev.map((f) => {
-          if (f.plateNumber === fleetPlate) {
-            const next: MasterFleet = { ...f, currentLoadKg: f.currentLoadKg + order.cargoWeightKg };
-            void saveDocument('masterFleets', next);
-            return next;
-          }
-          return f;
-        })
-      );
-    }
+
+    setMasterFleets((prev) =>
+      prev.map((f) => {
+        if (f.id === fleet.id) {
+          const next: MasterFleet = {
+            ...f,
+            currentLoadKg: capCheck.projectedLoadKg,
+            status: 'Beroperasi',
+          };
+          void saveDocument('masterFleets', next);
+          return next;
+        }
+        return f;
+      })
+    );
+
+    const successRecord: DispatchRecord = {
+      id: `dsp-${Date.now()}`,
+      orderId: order.id,
+      receiptNumber: order.receiptNumber,
+      fleetId: fleet.id,
+      fleetPlate: fleet.plateNumber,
+      vehicleType: fleet.vehicleType,
+      driverName: fleet.driverName,
+      warehouse,
+      scheduleSlot,
+      cargoWeightKg: order.cargoWeightKg,
+      loadAfterKg: capCheck.projectedLoadKg,
+      maxCapacityKg: fleet.maxCapacityKg,
+      assignmentMode,
+      reason:
+        options?.reason ||
+        `Penugasan manual valid • sisa ${capCheck.remainingKg.toLocaleString('id-ID')} Kg`,
+      dispatchedAt: nowLabel,
+      dispatchedBy: currentRole,
+      status: 'Berhasil',
+    };
+    setDispatchHistory((prev) => [successRecord, ...prev]);
+    void saveDocument('dispatchHistory', successRecord);
+
     pushNotification({
       id: `notif-${Date.now()}`,
-      title: `Dispatch Berhasil: ${fleetPlate}`,
-      message: `Pesanan telah ditempatkan pada armada ${fleetPlate}.`,
+      title: `Dispatch Berhasil: ${fleet.plateNumber}`,
+      message: `Pesanan ${order.receiptNumber} dijadwalkan pada ${scheduleSlot} dari ${warehouse}.`,
       type: 'success',
       timestamp: 'Baru saja',
       read: false,
       linkTab: 'admin',
     });
+    return { ok: true };
   };
 
   const handleAccWaybill = (orderId: string) => {
@@ -1313,6 +1442,7 @@ export function App() {
               tariffs={masterTariffs}
               orderStatusHistory={orderStatusHistory}
               driverLocations={driverLocations}
+              dispatchHistory={dispatchHistory}
               returnRequests={returnRequests}
               onAcceptReturn={handleAcceptReturn}
               onDeclineReturn={handleDeclineReturn}
