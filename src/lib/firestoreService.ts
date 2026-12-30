@@ -4,6 +4,7 @@ import {
   setDoc,
   deleteDoc,
   getDocs,
+  onSnapshot,
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from './firebase';
@@ -67,5 +68,35 @@ export async function fetchCollection<T>(collectionName: string): Promise<T[] | 
       getUserFriendlyError(err, 'Koneksi Firestore tidak tersedia.')
     );
     return null;
+  }
+}
+
+/**
+ * Berlangganan perubahan koleksi Cloud Firestore secara real-time (onSnapshot).
+ * Mengembalikan fungsi unsubscribe untuk membersihkan listener saat unmount.
+ */
+export function subscribeCollection<T>(
+  collectionName: string,
+  onUpdate: (items: T[]) => void,
+  onError?: (message: string) => void
+): () => void {
+  try {
+    return onSnapshot(
+      collection(db, collectionName),
+      (snap) => {
+        const items = snap.docs.map((d) => d.data() as T);
+        onUpdate(items);
+      },
+      (err) => {
+        const msg = getUserFriendlyError(err, 'Koneksi real-time Firestore terputus.');
+        console.error(`[Firestore] Listener ${collectionName} error:`, msg);
+        onError?.(msg);
+      }
+    );
+  } catch (err) {
+    const msg = getUserFriendlyError(err, 'Koneksi real-time Firestore tidak tersedia.');
+    console.error(`[Firestore] Gagal subscribe ${collectionName}:`, msg);
+    onError?.(msg);
+    return () => {};
   }
 }
