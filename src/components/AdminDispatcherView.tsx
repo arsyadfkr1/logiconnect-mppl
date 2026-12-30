@@ -88,6 +88,7 @@ interface AdminDispatcherViewProps {
       reason?: string;
     }
   ) => { ok: boolean; error?: string } | void;
+  onVerifyDeliveryProof?: (orderId: string, decision: 'Verified' | 'Rejected', note?: string) => void;
   onAccWaybill: (orderId: string) => void;
   onUpdateTariff: (tariffId: string, ratePerKm: number, extraRatePerKg: number, extra?: Partial<MasterTariff>) => void;
   onAddTariff?: (newTariff: MasterTariff) => void;
@@ -118,6 +119,7 @@ export const AdminDispatcherView: React.FC<AdminDispatcherViewProps> = ({
   onAcceptCancelOrder,
   onDeclineCancelOrder,
   onDispatchOrderToFleet,
+  onVerifyDeliveryProof,
   onAccWaybill,
   onUpdateTariff,
   onAddTariff,
@@ -1764,6 +1766,99 @@ export const AdminDispatcherView: React.FC<AdminDispatcherViewProps> = ({
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+          </div>
+
+          {/* Verifikasi Bukti Pengiriman (POD) oleh Admin */}
+          <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/80 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Verifikasi Bukti Pengiriman (POD) oleh Admin</h3>
+                <p className="text-[11px] text-slate-500">Periksa foto serah terima, koordinat GPS, dan tanda tangan penerima sebelum disahkan.</p>
+              </div>
+              <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 self-start sm:self-center">
+                {orders.filter((o) => o.proofPhotoUrl || o.deliveryGps || o.recipientSignatureUrl).length} Bukti Masuk
+              </span>
+            </div>
+
+            {orders.filter((o) => o.proofPhotoUrl || o.deliveryGps || o.recipientSignatureUrl).length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-400">
+                Belum ada bukti serah terima (POD) yang diunggah driver.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {orders
+                  .filter((o) => o.proofPhotoUrl || o.deliveryGps || o.recipientSignatureUrl)
+                  .map((o) => (
+                    <div key={o.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="font-bold text-slate-900">{o.receiptNumber}</p>
+                          <p className="text-[11px] text-slate-600">{o.cargoName} • {o.receiverName}</p>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                          o.proofVerifiedByAdmin === 'Verified'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : o.proofVerifiedByAdmin === 'Rejected'
+                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                              : 'bg-amber-50 text-amber-700 border-amber-200'
+                        }`}>
+                          {o.proofVerifiedByAdmin || 'Pending'}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap gap-3">
+                        {o.proofPhotoUrl && (
+                          <img
+                            src={o.proofPhotoUrl}
+                            alt={`POD ${o.receiptNumber}`}
+                            className="w-24 h-20 object-cover rounded-lg border border-slate-300 bg-white"
+                          />
+                        )}
+                        {o.recipientSignatureUrl && (
+                          <div className="space-y-1">
+                            <span className="text-[10px] font-semibold text-slate-500 block">Tanda Tangan Penerima</span>
+                            <img
+                              src={o.recipientSignatureUrl}
+                              alt={`TTD ${o.receiptNumber}`}
+                              className="h-14 w-32 object-contain rounded-lg border border-slate-300 bg-white p-1"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {o.deliveryGps && (
+                        <p className="text-[11px] text-emerald-700 font-semibold">
+                          GPS: {o.deliveryGps.lat}, {o.deliveryGps.lng} • {o.deliveryGps.capturedAt}
+                        </p>
+                      )}
+                      {o.failedReason && (
+                        <p className="text-[11px] text-rose-700 font-medium">
+                          Alasan Gagal Antar: {o.failedReason}
+                        </p>
+                      )}
+
+                      {onVerifyDeliveryProof && (
+                        <div className="flex items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => onVerifyDeliveryProof(o.id, 'Verified', 'Foto, GPS, dan tanda tangan sesuai.')}
+                            className="flex-1 py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] cursor-pointer"
+                          >
+                            Verifikasi (Sah)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onVerifyDeliveryProof(o.id, 'Rejected', 'Bukti kurang jelas / tidak lengkap, mohon unggah ulang.')}
+                            className="flex-1 py-1.5 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] cursor-pointer"
+                          >
+                            Tolak Bukti
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
               </div>
             )}
           </div>
