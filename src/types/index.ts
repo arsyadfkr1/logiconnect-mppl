@@ -68,10 +68,17 @@ export interface ComplaintTicket {
   id: string;
   ticketNumber: string; // No Tiket Komplain
   receiptNumber: string; // No Pesanan
+  orderId?: string; // Terhubung ke ID pesanan
   complaintType: 'Keterlambatan Muatan' | 'Kerusakan Barang' | 'Salah Alamat Antar' | 'Lainnya';
   detail: string;
+  evidencePhotoUrl?: string; // Bukti foto komplain / POD
   status: 'Open' | 'Diproses' | 'Selesai';
   createdAt: string;
+  slaHours?: number; // Target SLA penyelesaian (jam)
+  slaDueAt?: string; // Batas waktu SLA
+  resolvedAt?: string;
+  resolutionType?: 'Refund' | 'Replacement' | 'Penjelasan' | 'Lainnya';
+  refundAmount?: number;
   adminResponse?: string; // Balasan admin
 }
 
@@ -369,6 +376,9 @@ export interface ReturnRequest {
   receiptNumber: string;
   reason: string;
   status: 'requested' | 'accepted' | 'declined' | 'completed';
+  resolutionType?: 'Refund' | 'Replacement';
+  refundAmount?: number;
+  adminNote?: string;
   reviewedBy?: string;
   createdAt: string;
 }
