@@ -23,6 +23,7 @@ import {
   DISPATCH_SCHEDULE_SLOTS,
   DEFAULT_WAREHOUSES,
 } from './lib/dispatchEngine';
+import { getComplaintSlaHours, computeSlaDueAt } from './lib/resolutionService';
 
 import type { 
   UserRole, 
@@ -637,16 +638,81 @@ export function App() {
   };
 
   const handleAddComplaint = (newComplaint: ComplaintTicket) => {
-    setComplaints((prev) => [newComplaint, ...prev]);
-    void saveDocument('complaints', newComplaint);
+    const linkedOrder = buyerOrders.find((o) => o.receiptNumber === newComplaint.receiptNumber);
+    const slaHours = newComplaint.slaHours ?? getComplaintSlaHours(newComplaint.complaintType);
+    const enriched: ComplaintTicket = {
+      ...newComplaint,
+      orderId: newComplaint.orderId ?? linkedOrder?.id,
+      evidencePhotoUrl: newComplaint.evidencePhotoUrl ?? linkedOrder?.proofPhotoUrl,
+      slaHours,
+      slaDueAt: newComplaint.slaDueAt ?? computeSlaDueAt(new Date(), slaHours),
+    };
+    setComplaints((prev) => [enriched, ...prev]);
+    void saveDocument('complaints', enriched);
     pushNotification({
       id: `notif-${Date.now()}`,
-      title: `Komplain Diperbarui: ${newComplaint.ticketNumber}`,
-      message: `Kendala ${newComplaint.complaintType} untuk resi ${newComplaint.receiptNumber} kini berstatus ${newComplaint.status}.`,
+      title: `Komplain Diperbarui: ${enriched.ticketNumber}`,
+      message: `Kendala ${enriched.complaintType} untuk resi ${enriched.receiptNumber} berstatus ${enriched.status} (SLA ${slaHours} jam).`,
       type: 'warning',
       timestamp: 'Baru saja',
       read: false,
       linkTab: 'buyer',
+    });
+  };
+
+  const handleResolveComplaint = (
+    complaintId: string,
+    payload: {
+      status: ComplaintTicket['status'];
+      resolutionType: ComplaintTicket['resolutionType'];
+      refundAmount?: number;
+      adminResponse: string;
+    }
+  ) => {
+    const nowLabel = new Date().toLocaleString('id-ID', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }) + ' WIB';
+
+    setComplaints((prev) =>
+      prev.map((c) => {
+        if (c.id !== complaintId) return c;
+        const updated: ComplaintTicket = {
+          ...c,
+          status: payload.status,
+          resolutionType: payload.resolutionType,
+          refundAmount: payload.resolutionType === 'Refund' ? payload.refundAmount : undefined,
+          adminResponse: payload.adminResponse,
+          resolvedAt: payload.status === 'Selesai' ? nowLabel : c.resolvedAt,
+        };
+        void saveDocument('complaints', updated);
+        return updated;
+      })
+    );
+
+    const target = complaints.find((c) => c.id === complaintId);
+    if (target && payload.resolutionType === 'Refund' && payload.status === 'Selesai') {
+      setBuyerOrders((prev) =>
+        prev.map((o) => {
+          if (o.receiptNumber !== target.receiptNumber) return o;
+          const next: BuyerOrder = { ...o, status: 'Returned' };
+          void saveDocument('buyerOrders', next);
+          return next;
+        })
+      );
+    }
+
+    pushNotification({
+      id: `notif-${Date.now()}`,
+      title: `Penyelesaian Komplain: ${target?.ticketNumber || complaintId}`,
+      message: `Status ${payload.status} (${payload.resolutionType || 'Tindak Lanjut'}).`,
+      type: payload.status === 'Selesai' ? 'success' : 'info',
+      timestamp: 'Baru saja',
+      read: false,
+      linkTab: 'admin',
     });
   };
 
@@ -1530,6 +1596,8 @@ export function App() {
               orderStatusHistory={orderStatusHistory}
               driverLocations={driverLocations}
               dispatchHistory={dispatchHistory}
+              complaints={complaints}
+              onResolveComplaint={handleResolveComplaint}
               returnRequests={returnRequests}
               onAcceptReturn={handleAcceptReturn}
               onDeclineReturn={handleDeclineReturn}
