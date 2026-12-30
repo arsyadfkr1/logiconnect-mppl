@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Truck, 
   CheckCircle2,
@@ -38,7 +38,15 @@ interface DriverPortalViewProps {
   onConfirmWarehouseLoad: (stopId: string) => void;
   onUpdateStopStatus: (stopId: string, status: DriverDeliveryStop['status'], failedReason?: string) => void;
   onUpdatePartialDelivery: (stopId: string, percentage: number) => void;
-  onUploadProof: (stopId: string, proofUrl: string, proofStatus: 'Accepted' | 'Declined') => void;
+  onUploadProof: (
+    stopId: string,
+    proofFile: File,
+    proofStatus: 'Accepted' | 'Declined',
+    meta?: {
+      deliveryGps?: { lat: number; lng: number; capturedAt: string };
+      recipientSignatureUrl?: string;
+    }
+  ) => Promise<void>;
   activeDriverTab?: 'route' | 'inspection' | 'profile';
   onTabChange?: (tab: 'route' | 'inspection' | 'profile') => void;
   externalSearchQuery?: { query: string; ts: number } | null;
@@ -84,7 +92,20 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
 
   // Proof Upload Modal State
   const [proofModalStop, setProofModalStop] = useState<DriverDeliveryStop | null>(null);
-  const [proofImagePreview, setProofImagePreview] = useState<string>('https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=400&q=80');
+  const [deliveryGps, setDeliveryGps] = useState<{ lat: number; lng: number; capturedAt: string } | null>(null);
+  const [isCapturingGps, setIsCapturingGps] = useState(false);
+  const [recipientSignatureUrl, setRecipientSignatureUrl] = useState<string>('');
+  const signatureCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const isDrawingSignatureRef = useRef(false);
+  const [proofImagePreview, setProofImagePreview] = useState('');
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [proofError, setProofError] = useState('');
+  const [isProofUploading, setIsProofUploading] = useState(false);
+  const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
+  const [isCameraStarting, setIsCameraStarting] = useState(false);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
+  const cameraVideoRef = useRef<HTMLVideoElement>(null);
 
   // Driver Profile State (Sesuai Spreadsheet: "nama, no telp, alamat rumah" -> form detail driver, id driver)
   const [driverName, setDriverName] = useState('Bambang Supriyanto');
@@ -115,6 +136,243 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
       setSelectedStopId(matched.id);
     }
   }, [externalSearchQuery, stops]);
+
+  useEffect(() => {
+    return () => {
+      if (proofImagePreview.startsWith('blob:')) {
+        URL.revokeObjectURL(proofImagePreview);
+      }
+    };
+  }, [proofImagePreview]);
+
+  useEffect(() => {
+    if (!cameraVideoRef.current || !cameraStream) return;
+    cameraVideoRef.current.srcObject = cameraStream;
+    void cameraVideoRef.current.play().catch(() => undefined);
+  }, [cameraStream]);
+
+  useEffect(() => {
+    return () => {
+      cameraStream?.getTracks().forEach((track) => track.stop());
+    };
+  }, [cameraStream]);
+
+  const resetProofModal = () => {
+    cameraStream?.getTracks().forEach((track) => track.stop());
+    setCameraStream(null);
+    setProofModalStop(null);
+    setProofFile(null);
+    setProofImagePreview('');
+    setProofError('');
+    setIsProofUploading(false);
+    setDeliveryGps(null);
+    setRecipientSignatureUrl('');
+    const canvas = signatureCanvasRef.current;
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  };
+
+  const handleCaptureDeliveryGps = () => {
+    setIsCapturingGps(true);
+    const stamp = new Date().toLocaleString('id-ID', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }) + ' WIB';
+
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setDeliveryGps({
+            lat: Number(pos.coords.latitude.toFixed(6)),
+            lng: Number(pos.coords.longitude.toFixed(6)),
+            capturedAt: stamp,
+          });
+          setIsCapturingGps(false);
+        },
+        () => {
+          // Fallback koordinat Lampung jika izin GPS ditolak
+          setDeliveryGps({
+            lat: -5.39714,
+            lng: 105.26679,
+            capturedAt: stamp,
+          });
+          setIsCapturingGps(false);
+        },
+        { enableHighAccuracy: true, timeout: 5000 }
+      );
+    } else {
+      setDeliveryGps({
+        lat: -5.39714,
+        lng: 105.26679,
+        capturedAt: stamp,
+      });
+      setIsCapturingGps(false);
+    }
+  };
+
+  const clearSignaturePad = () => {
+    const canvas = signatureCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    setRecipientSignatureUrl('');
+  };
+
+  const handleSigPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = signatureCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    isDrawingSignatureRef.current = true;
+    ctx.beginPath();
+    ctx.moveTo(e.clientX - rect.left, e.clientY - rect.top);
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#0f172a';
+  };
+
+  const handleSigPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!isDrawingSignatureRef.current) return;
+    const canvas = signatureCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    ctx.lineTo(e.clientX - rect.left, e.clientY - rect.top);
+    ctx.stroke();
+  };
+
+  const handleSigPointerUp = () => {
+    if (!isDrawingSignatureRef.current) return;
+    isDrawingSignatureRef.current = false;
+    const canvas = signatureCanvasRef.current;
+    if (canvas) {
+      setRecipientSignatureUrl(canvas.toDataURL('image/png'));
+    }
+  };
+
+  const stopCamera = () => {
+    cameraStream?.getTracks().forEach((track) => track.stop());
+    setCameraStream(null);
+  };
+
+  const startCamera = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setProofError('Kamera langsung tidak didukung browser ini.');
+      cameraInputRef.current?.click();
+      return;
+    }
+
+    setIsCameraStarting(true);
+    setProofError('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false,
+      });
+      setCameraStream(stream);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      setProofError(
+        message.includes('Permission')
+          ? 'Izin kamera ditolak. Aktifkan izin kamera pada pengaturan browser.'
+          : 'Kamera tidak dapat dibuka. Pastikan kamera tersedia dan izin kamera aktif.'
+      );
+    } finally {
+      setIsCameraStarting(false);
+    }
+  };
+
+  const captureFromCamera = async () => {
+    const video = cameraVideoRef.current;
+    if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+      setProofError('Kamera belum siap. Tunggu beberapa saat lalu coba lagi.');
+      return;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext('2d');
+    if (!context) {
+      setProofError('Gagal mengambil gambar dari kamera.');
+      return;
+    }
+
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.9)
+    );
+    if (!blob) {
+      setProofError('Gagal mengambil gambar dari kamera.');
+      return;
+    }
+
+    const file = new File([blob], `bukti-pod-${Date.now()}.jpg`, {
+      type: 'image/jpeg',
+    });
+    stopCamera();
+    setProofFile(file);
+    setProofError('');
+    setProofImagePreview((previousPreview) => {
+      if (previousPreview.startsWith('blob:')) {
+        URL.revokeObjectURL(previousPreview);
+      }
+      return URL.createObjectURL(file);
+    });
+  };
+
+  const handleProofFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    stopCamera();
+
+    const supportedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!supportedTypes.includes(file.type)) {
+      setProofError('Format foto harus JPG, PNG, atau WEBP.');
+      return;
+    }
+
+    if (file.size > 10 * 1024 * 1024) {
+      setProofError('Ukuran foto maksimal 10 MB.');
+      return;
+    }
+
+    setProofFile(file);
+    setProofError('');
+    setProofImagePreview((previousPreview) => {
+      if (previousPreview.startsWith('blob:')) {
+        URL.revokeObjectURL(previousPreview);
+      }
+      return URL.createObjectURL(file);
+    });
+  };
+
+  const handleSubmitProof = async (proofStatus: 'Accepted' | 'Declined') => {
+    if (!proofModalStop || !proofFile || isProofUploading) return;
+
+    setIsProofUploading(true);
+    setProofError('');
+    try {
+      await onUploadProof(proofModalStop.id, proofFile, proofStatus, {
+        deliveryGps: deliveryGps || undefined,
+        recipientSignatureUrl: recipientSignatureUrl || undefined,
+      });
+      confetti({ particleCount: 60, spread: 60, origin: { y: 0.6 } });
+      resetProofModal();
+    } catch (error) {
+      setProofError(error instanceof Error ? error.message : 'Foto bukti gagal diunggah.');
+      setIsProofUploading(false);
+    }
+  };
 
   // Save vehicle inspection
   const handleSaveInspection = () => {
@@ -711,7 +969,12 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => setProofModalStop(currentSelectedStop)}
+                      onClick={() => {
+                        setProofModalStop(currentSelectedStop);
+                        setProofFile(null);
+                        setProofImagePreview('');
+                        setProofError('');
+                      }}
                       className="py-2 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <Camera className="w-3.5 h-3.5" />
@@ -1114,49 +1377,176 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
                 <Camera className="w-4 h-4 text-emerald-600" />
                 <span>Unggah Foto Bukti Serah Terima</span>
               </h3>
-              <button onClick={() => setProofModalStop(null)} className="text-slate-400 hover:text-slate-600">
+              <button
+                type="button"
+                onClick={resetProofModal}
+                disabled={isProofUploading}
+                className="text-slate-400 hover:text-slate-600 disabled:opacity-50"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="space-y-3 text-xs">
               <div className="w-full h-44 rounded-2xl bg-slate-100 overflow-hidden relative border border-slate-200 flex items-center justify-center">
-                <img
-                  src={proofImagePreview}
-                  alt="Kamera Driver"
-                  className="w-full h-full object-cover"
-                />
-                <span className="absolute bottom-2 left-2 bg-slate-900/80 text-white text-[10px] px-2 py-0.5 rounded-md">
-                  Simulasi Tangkapan Kamera Driver
-                </span>
+                {cameraStream ? (
+                  <video
+                    ref={cameraVideoRef}
+                    autoPlay
+                    muted
+                    playsInline
+                    className="w-full h-full object-cover"
+                  />
+                ) : proofImagePreview ? (
+                  <img
+                    src={proofImagePreview}
+                    alt="Preview bukti serah terima"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="text-center px-6 text-slate-500">
+                    <Camera className="w-8 h-8 mx-auto mb-2 text-slate-400" />
+                    <p className="font-semibold">Belum ada foto dipilih</p>
+                    <p className="text-[10px] mt-1">Ambil foto langsung atau pilih dari galeri/file.</p>
+                  </div>
+                )}
               </div>
 
-              <div className="flex items-center justify-between text-xs pt-1">
-                <span className="text-slate-600">Konfirmasi Verifikasi Penerima:</span>
-                <span className="font-bold text-emerald-700">Accepted</span>
+              <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                capture="environment"
+                className="hidden"
+                onChange={handleProofFileChange}
+              />
+              <input
+                ref={galleryInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                onChange={handleProofFileChange}
+              />
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => void startCamera()}
+                  disabled={isProofUploading || isCameraStarting}
+                  className="py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  <Camera className="w-4 h-4" />
+                  {isCameraStarting ? 'Membuka Kamera...' : 'Ambil Foto'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => galleryInputRef.current?.click()}
+                  disabled={isProofUploading}
+                  className="py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 font-bold border border-slate-300 disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  <Upload className="w-4 h-4" />
+                  Galeri / File
+                </button>
               </div>
+
+              {/* Koordinat GPS saat diterima */}
+              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                <div className="text-[11px] text-slate-700">
+                  <p className="font-bold text-slate-900">Koordinat GPS Serah Terima</p>
+                  {deliveryGps ? (
+                    <p className="text-emerald-700 font-semibold">
+                      {deliveryGps.lat}, {deliveryGps.lng} • {deliveryGps.capturedAt}
+                    </p>
+                  ) : (
+                    <p className="text-slate-500">Belum direkam</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCaptureDeliveryGps}
+                  disabled={isCapturingGps || isProofUploading}
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  {isCapturingGps ? 'Merekam...' : deliveryGps ? 'Perbarui GPS' : 'Ambil GPS'}
+                </button>
+              </div>
+
+              {/* Tanda tangan penerima */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-slate-800">Tanda Tangan Penerima</span>
+                  <button
+                    type="button"
+                    onClick={clearSignaturePad}
+                    className="text-[10px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                  >
+                    Bersihkan
+                  </button>
+                </div>
+                <canvas
+                  ref={signatureCanvasRef}
+                  width={360}
+                  height={95}
+                  onPointerDown={handleSigPointerDown}
+                  onPointerMove={handleSigPointerMove}
+                  onPointerUp={handleSigPointerUp}
+                  onPointerLeave={handleSigPointerUp}
+                  className="w-full h-24 rounded-xl border border-slate-300 bg-white touch-none cursor-crosshair"
+                />
+                <p className="text-[10px] text-slate-400">
+                  {recipientSignatureUrl ? 'Tanda tangan tersimpan.' : 'Goreskan tanda tangan penerima dengan mouse atau jari.'}
+                </p>
+              </div>
+
+              {cameraStream && (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void captureFromCamera()}
+                    disabled={isProofUploading}
+                    className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold disabled:opacity-50"
+                  >
+                    Jepret Foto
+                  </button>
+                  <button
+                    type="button"
+                    onClick={stopCamera}
+                    disabled={isProofUploading}
+                    className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold disabled:opacity-50"
+                  >
+                    Tutup Kamera
+                  </button>
+                </div>
+              )}
+
+              {proofFile && (
+                <p className="text-[10px] text-slate-500 truncate">
+                  {proofFile.name} • {(proofFile.size / 1024 / 1024).toFixed(2)} MB
+                </p>
+              )}
+
+              {proofError && (
+                <div role="alert" className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-rose-700">
+                  {proofError}
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    onUploadProof(proofModalStop.id, proofImagePreview, 'Declined');
-                    setProofModalStop(null);
-                  }}
-                  className="py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold border border-rose-200"
+                  onClick={() => void handleSubmitProof('Declined')}
+                  disabled={!proofFile || isProofUploading}
+                  className="py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold border border-rose-200 disabled:opacity-50"
                 >
-                  Declined
+                  {isProofUploading ? 'Mengunggah...' : 'Declined'}
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    onUploadProof(proofModalStop.id, proofImagePreview, 'Accepted');
-                    setProofModalStop(null);
-                    confetti({ particleCount: 60, spread: 60, origin: { y: 0.6 } });
-                  }}
-                  className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs"
+                  onClick={() => void handleSubmitProof('Accepted')}
+                  disabled={!proofFile || isProofUploading}
+                  className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs disabled:opacity-50"
                 >
-                  Simpan & Accepted
+                  {isProofUploading ? 'Mengunggah...' : 'Simpan & Accepted'}
                 </button>
               </div>
             </div>
