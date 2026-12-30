@@ -50,6 +50,8 @@ export interface BuyerOrder {
   cancelReason?: string; // Input Batal Pesanan: Alasan
   assignedFleetPlate?: string;
   assignedDriverName?: string;
+  dispatchScheduleSlot?: string;
+  originWarehouse?: string;
   partialPercentage?: number; // Pengiriman parsial (%)
   proofPhotoUrl?: string; // Bukti pengiriman kamera driver
   proofStatus?: 'Accepted' | 'Declined';
@@ -116,7 +118,29 @@ export interface MasterFleet {
   maxCapacityKg: number;// Max muatan
   currentLoadKg: number;// Tonase saat ini (Manajemen Kapasitas otomatis)
   isAvailable: boolean; // List kendaraan yang dipakai/tidak
+  isDriverAvailable?: boolean; // Ketersediaan supir
+  baseLocation?: string; // Lokasi pangkalan/hub armada
   status: 'Beroperasi' | 'Standby' | 'Maintenance';
+}
+
+export interface DispatchRecord {
+  id: string;
+  orderId: string;
+  receiptNumber: string;
+  fleetId: string;
+  fleetPlate: string;
+  vehicleType: string;
+  driverName: string;
+  warehouse: string;
+  scheduleSlot: string;
+  cargoWeightKg: number;
+  loadAfterKg: number;
+  maxCapacityKg: number;
+  assignmentMode: 'Manual' | 'Otomatis';
+  reason: string;
+  dispatchedAt: string;
+  dispatchedBy: string;
+  status: 'Berhasil' | 'Ditolak';
 }
 
 export interface MasterTariff {
