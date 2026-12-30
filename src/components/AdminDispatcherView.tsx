@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   LayoutDashboard, 
   Truck, 
@@ -40,7 +40,8 @@ import {
   ExternalLink,
   Code,
   MessageCircle,
-  Phone
+  Phone,
+  Camera
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import type { 
@@ -52,8 +53,16 @@ import type {
   OrderStatusHistoryEntry,
   DriverLocationRecord,
   ReturnRequest,
-  UserProfileRecord
+  UserProfileRecord,
+  DispatchRecord
 } from '../types';
+import {
+  DISPATCH_SCHEDULE_SLOTS,
+  DEFAULT_WAREHOUSES,
+  checkScheduleConflict,
+  recommendBestFleet,
+  validateVehicleCapacity,
+} from '../lib/dispatchEngine';
 
 interface AdminDispatcherViewProps {
   orders: BuyerOrder[];
@@ -62,13 +71,23 @@ interface AdminDispatcherViewProps {
   tariffs: MasterTariff[];
   orderStatusHistory?: OrderStatusHistoryEntry[];
   driverLocations?: DriverLocationRecord[];
+  dispatchHistory?: DispatchRecord[];
   returnRequests?: ReturnRequest[];
   onAcceptReturn?: (returnId: string) => void;
   onDeclineReturn?: (returnId: string) => void;
   onSaveAdminProfile?: (updates: Partial<UserProfileRecord>) => void;
   onAcceptCancelOrder: (orderId: string) => void;
   onDeclineCancelOrder: (orderId: string) => void;
-  onDispatchOrderToFleet: (orderId: string, fleetPlate: string) => void;
+  onDispatchOrderToFleet: (
+    orderId: string,
+    fleetPlate: string,
+    options?: {
+      scheduleSlot?: string;
+      warehouse?: string;
+      assignmentMode?: 'Manual' | 'Otomatis';
+      reason?: string;
+    }
+  ) => { ok: boolean; error?: string } | void;
   onAccWaybill: (orderId: string) => void;
   onUpdateTariff: (tariffId: string, ratePerKm: number, extraRatePerKg: number, extra?: Partial<MasterTariff>) => void;
   onAddTariff?: (newTariff: MasterTariff) => void;
@@ -91,6 +110,7 @@ export const AdminDispatcherView: React.FC<AdminDispatcherViewProps> = ({
   tariffs,
   orderStatusHistory = [],
   driverLocations = [],
+  dispatchHistory = [],
   returnRequests = [],
   onAcceptReturn,
   onDeclineReturn,
@@ -127,6 +147,11 @@ export const AdminDispatcherView: React.FC<AdminDispatcherViewProps> = ({
   const [adminRole] = useState('Dispatcher & SCM Control Supervisor');
   const [adminIdNumber] = useState('ADM-SCM-0012');
   const [isAdminProfileEditMode, setIsAdminProfileEditMode] = useState(false);
+
+  // Dispatch scheduling & feedback state
+  const [selectedDispatchSlot, setSelectedDispatchSlot] = useState<string>(DISPATCH_SCHEDULE_SLOTS[0]);
+  const [selectedDispatchWarehouse, setSelectedDispatchWarehouse] = useState<string>(DEFAULT_WAREHOUSES[0]);
+  const [dispatchFeedback, setDispatchFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isAdminProfileSaved, setIsAdminProfileSaved] = useState(false);
 
   // Filter for Data Master Pengiriman
@@ -1269,6 +1294,7 @@ export const AdminDispatcherView: React.FC<AdminDispatcherViewProps> = ({
                   <th className="py-3 px-3">Barang & Tonase</th>
                   <th className="py-3 px-3">Layanan</th>
                   <th className="py-3 px-3">Status</th>
+                  <th className="py-3 px-3">Bukti POD</th>
                   <th className="py-3 px-3">Alasan / Catatan</th>
                   <th className="py-3 px-3 text-right">Aksi Admin</th>
                 </tr>
@@ -1276,7 +1302,7 @@ export const AdminDispatcherView: React.FC<AdminDispatcherViewProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {filteredOrders.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-8 text-center text-slate-400">
+                    <td colSpan={8} className="py-8 text-center text-slate-400">
                       Tidak ada data pengiriman yang cocok.
                     </td>
                   </tr>
@@ -1313,6 +1339,39 @@ export const AdminDispatcherView: React.FC<AdminDispatcherViewProps> = ({
                         }`}>
                           {o.status}
                         </span>
+                      </td>
+                      <td className="py-3 px-3">
+                        {o.proofPhotoUrl ? (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => window.open(o.proofPhotoUrl, '_blank', 'noopener,noreferrer')}
+                              className="group"
+                              title="Lihat foto bukti serah terima"
+                            >
+                              <img
+                                src={o.proofPhotoUrl}
+                                alt="Bukti POD"
+                                className="w-12 h-12 rounded-lg object-cover border border-slate-300 group-hover:border-emerald-500"
+                              />
+                            </button>
+                            <div>
+                              <span className={`inline-block px-2 py-0.5 rounded-full text-[9px] font-bold border ${
+                                o.proofStatus === 'Accepted'
+                                  ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                  : 'bg-rose-100 text-rose-800 border-rose-300'
+                              }`}>
+                                {o.proofStatus || 'Accepted'}
+                              </span>
+                              <p className="text-[9px] text-slate-400 mt-1 flex items-center gap-1">
+                                <Camera className="w-3 h-3" />
+                                Foto driver
+                              </p>
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-[10px] text-slate-400">Belum ada</span>
+                        )}
                       </td>
                       <td className="py-3 px-3 text-slate-500 max-w-xs truncate text-[11px]">
                         {o.cancelReason || '-'}
@@ -1383,13 +1442,66 @@ export const AdminDispatcherView: React.FC<AdminDispatcherViewProps> = ({
           TAB 3: DISPATCHING & MANAJEMEN KAPASITAS OTOMATIS (Mencegah Overload)
       ========================================================================= */}
       {activeAdminTab === 'dispatching' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="space-y-6">
+          {/* Bar Kontrol Jadwal Kloter & Gudang Asal (Anti-Double Booking) */}
+          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs flex flex-col lg:flex-row lg:items-end gap-3 justify-between">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1">
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-700">Jadwal Kloter Keberangkatan</label>
+                <select
+                  value={selectedDispatchSlot}
+                  onChange={(e) => setSelectedDispatchSlot(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 cursor-pointer"
+                >
+                  {DISPATCH_SCHEDULE_SLOTS.map((slot) => (
+                    <option key={slot} value={slot}>{slot}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-700">Gudang / Hub Asal</label>
+                <select
+                  value={selectedDispatchWarehouse}
+                  onChange={(e) => setSelectedDispatchWarehouse(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 cursor-pointer"
+                >
+                  {DEFAULT_WAREHOUSES.map((wh) => (
+                    <option key={wh} value={wh}>{wh}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="text-[11px] text-slate-500 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-3.5 py-2 font-semibold">
+              Sistem otomatis memblokir armada/gudang bentrok di jadwal yang sama &amp; kelebihan kapasitas (Zero ODOL).
+            </div>
+          </div>
+
+          {dispatchFeedback && (
+            <div
+              className={`rounded-xl px-4 py-3 text-xs font-semibold border flex items-center justify-between gap-2 ${
+                dispatchFeedback.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              <span>{dispatchFeedback.text}</span>
+              <button
+                type="button"
+                onClick={() => setDispatchFeedback(null)}
+                className="text-[11px] underline opacity-80 hover:opacity-100 cursor-pointer shrink-0"
+              >
+                Tutup
+              </button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           
           {/* Kolom Kiri: Antrean Pesanan Belum Ter-dispatch (5 cols) */}
           <div className="lg:col-span-5 bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/80 shadow-xs space-y-4">
             <div className="border-b border-slate-100 pb-3">
               <h3 className="text-sm font-bold text-slate-900">Pesanan Masuk (Unassigned LTL)</h3>
-              <p className="text-[11px] text-slate-500">Pilih armada truk untuk menempatkan pesanan</p>
+              <p className="text-[11px] text-slate-500">Pilih armada manual atau gunakan Penugasan Otomatis</p>
             </div>
 
             <div className="space-y-3">
@@ -1400,44 +1512,115 @@ export const AdminDispatcherView: React.FC<AdminDispatcherViewProps> = ({
               ) : (
                 orders
                   .filter((o) => o.status === 'Pending' || o.status === 'Dikemas')
-                  .map((o) => (
-                    <div key={o.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <p className="font-bold text-xs text-slate-900">{o.receiptNumber}</p>
-                          <p className="text-[11px] text-slate-600">{o.cargoName}</p>
+                  .map((o) => {
+                    const recommendation = recommendBestFleet(
+                      o,
+                      fleets,
+                      selectedDispatchSlot,
+                      selectedDispatchWarehouse,
+                      orders,
+                      dispatchHistory
+                    );
+                    return (
+                      <div key={o.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+                        <div className="flex justify-between items-start gap-2">
+                          <div>
+                            <p className="font-bold text-xs text-slate-900">{o.receiptNumber}</p>
+                            <p className="text-[11px] text-slate-600">{o.cargoName}</p>
+                          </div>
+                          <span className="font-black text-xs text-emerald-700 shrink-0">{o.cargoWeightKg.toLocaleString()} Kg</span>
                         </div>
-                        <span className="font-black text-xs text-emerald-700">{o.cargoWeightKg.toLocaleString()} Kg</span>
-                      </div>
 
-                      <div className="text-[10px] text-slate-500">
-                        Rute: {o.originAddress.split(',')[0]} ➔ {o.destinationAddress.split(',')[0]}
-                      </div>
+                        <div className="text-[10px] text-slate-500">
+                          Rute: {o.originAddress.split(',')[0]} ➔ {o.destinationAddress.split(',')[0]}
+                        </div>
 
-                      <div className="pt-1 flex items-center gap-2">
-                        <label className="text-[10px] text-slate-600 font-semibold shrink-0">Assign ke Truk:</label>
-                        <select
-                          onChange={(e) => {
-                            if (e.target.value) {
-                              onDispatchOrderToFleet(o.id, e.target.value);
-                            }
-                          }}
-                          defaultValue=""
-                          className="flex-1 bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs text-slate-800 cursor-pointer"
-                        >
-                          <option value="" disabled>Pilih Kendaraan...</option>
-                          {fleets.map((f) => {
-                            const isOverload = (f.currentLoadKg + o.cargoWeightKg) > f.maxCapacityKg;
-                            return (
-                              <option key={f.id} value={f.plateNumber} disabled={isOverload}>
-                                {f.plateNumber} ({f.vehicleType}) - {f.currentLoadKg}/{f.maxCapacityKg} Kg {isOverload ? '⚠️ (Overload)' : ''}
-                              </option>
-                            );
-                          })}
-                        </select>
+                        <div className="pt-1 flex flex-col gap-2">
+                          <div className="flex items-center gap-2">
+                            <label className="text-[10px] text-slate-600 font-semibold shrink-0">Manual:</label>
+                            <select
+                              onChange={(e) => {
+                                if (!e.target.value) return;
+                                const res = onDispatchOrderToFleet(o.id, e.target.value, {
+                                  scheduleSlot: selectedDispatchSlot,
+                                  warehouse: selectedDispatchWarehouse,
+                                  assignmentMode: 'Manual',
+                                });
+                                if (res && !res.ok) {
+                                  setDispatchFeedback({ type: 'error', text: res.error || 'Dispatch ditolak.' });
+                                } else {
+                                  setDispatchFeedback({
+                                    type: 'success',
+                                    text: `Pesanan ${o.receiptNumber} berhasil ditugaskan ke ${e.target.value} (${selectedDispatchSlot}).`,
+                                  });
+                                }
+                                e.target.value = '';
+                              }}
+                              defaultValue=""
+                              className="flex-1 bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-xs text-slate-800 cursor-pointer"
+                            >
+                              <option value="" disabled>Pilih Kendaraan...</option>
+                              {fleets.map((f) => {
+                                const capCheck = validateVehicleCapacity(f, o.cargoWeightKg);
+                                const conflict = checkScheduleConflict(
+                                  f.plateNumber,
+                                  selectedDispatchWarehouse,
+                                  selectedDispatchSlot,
+                                  orders,
+                                  dispatchHistory,
+                                  o.id
+                                );
+                                const isBlocked = !capCheck.valid || conflict.hasConflict;
+                                const tag = !capCheck.valid
+                                  ? f.status === 'Maintenance'
+                                    ? ' (Maintenance)'
+                                    : ' (Overload)'
+                                  : conflict.hasConflict
+                                    ? ' (Bentrok Jadwal)'
+                                    : '';
+                                return (
+                                  <option key={f.id} value={f.plateNumber} disabled={isBlocked}>
+                                    {f.plateNumber} ({f.vehicleType}) - {f.currentLoadKg}/{f.maxCapacityKg} Kg{tag}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={!recommendation.fleet}
+                            onClick={() => {
+                              if (!recommendation.fleet) return;
+                              const res = onDispatchOrderToFleet(o.id, recommendation.fleet.plateNumber, {
+                                scheduleSlot: selectedDispatchSlot,
+                                warehouse: selectedDispatchWarehouse,
+                                assignmentMode: 'Otomatis',
+                                reason: recommendation.reason,
+                              });
+                              if (res && !res.ok) {
+                                setDispatchFeedback({ type: 'error', text: res.error || 'Auto-assign gagal.' });
+                              } else {
+                                setDispatchFeedback({
+                                  type: 'success',
+                                  text: `Auto-Assign: ${o.receiptNumber} ➔ ${recommendation.fleet.plateNumber} (${recommendation.reason})`,
+                                });
+                              }
+                            }}
+                            className={`w-full py-1.5 px-3 rounded-lg text-[11px] font-bold transition-colors ${
+                              recommendation.fleet
+                                ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
+                                : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                            }`}
+                          >
+                            {recommendation.fleet
+                              ? `Penugasan Otomatis ➔ ${recommendation.fleet.plateNumber} (${recommendation.fleet.driverName})`
+                              : 'Tidak Ada Armada Tersedia di Jadwal Ini'}
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
               )}
             </div>
           </div>
@@ -1509,6 +1692,81 @@ export const AdminDispatcherView: React.FC<AdminDispatcherViewProps> = ({
             </div>
           </div>
 
+          </div>
+
+          {/* Riwayat Dispatch & Audit Log Penugasan Armada */}
+          <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/80 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Riwayat Dispatch &amp; Audit Penugasan</h3>
+                <p className="text-[11px] text-slate-500">Catatan lengkap setiap penugasan armada (berhasil maupun ditolak akibat overload / bentrok jadwal)</p>
+              </div>
+              <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 self-start sm:self-center">
+                {dispatchHistory.length} Riwayat
+              </span>
+            </div>
+
+            {dispatchHistory.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-400">
+                Belum ada riwayat dispatch baru. Gunakan penugasan manual atau Penugasan Otomatis di atas.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 font-bold">
+                      <th className="py-2.5 px-3">Waktu</th>
+                      <th className="py-2.5 px-3">No. Resi</th>
+                      <th className="py-2.5 px-3">Armada &amp; Driver</th>
+                      <th className="py-2.5 px-3">Gudang &amp; Jadwal</th>
+                      <th className="py-2.5 px-3">Beban</th>
+                      <th className="py-2.5 px-3">Mode</th>
+                      <th className="py-2.5 px-3">Keterangan</th>
+                      <th className="py-2.5 px-3 text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {dispatchHistory.map((rec) => (
+                      <tr key={rec.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">{rec.dispatchedAt}</td>
+                        <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">{rec.receiptNumber}</td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-bold text-slate-800">{rec.fleetPlate}</div>
+                          <div className="text-[10px] text-slate-500">{rec.driverName}</div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="text-slate-700 font-medium">{rec.warehouse}</div>
+                          <div className="text-[10px] text-slate-500">{rec.scheduleSlot}</div>
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap text-slate-700">
+                          {rec.loadAfterKg.toLocaleString('id-ID')} / {rec.maxCapacityKg.toLocaleString('id-ID')} Kg
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            rec.assignmentMode === 'Otomatis'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-slate-100 text-slate-700 border border-slate-200'
+                          }`}>
+                            {rec.assignmentMode}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-[11px] text-slate-600 max-w-xs">{rec.reason}</td>
+                        <td className="py-2.5 px-3 text-right">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            rec.status === 'Berhasil'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-rose-50 text-rose-700 border-rose-200'
+                          }`}>
+                            {rec.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
