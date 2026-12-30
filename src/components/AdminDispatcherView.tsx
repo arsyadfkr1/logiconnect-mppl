@@ -54,8 +54,10 @@ import type {
   DriverLocationRecord,
   ReturnRequest,
   UserProfileRecord,
-  DispatchRecord
+  DispatchRecord,
+  ComplaintTicket
 } from '../types';
+import { getComplaintSlaStatus } from '../lib/resolutionService';
 import {
   DISPATCH_SCHEDULE_SLOTS,
   DEFAULT_WAREHOUSES,
@@ -72,6 +74,16 @@ interface AdminDispatcherViewProps {
   orderStatusHistory?: OrderStatusHistoryEntry[];
   driverLocations?: DriverLocationRecord[];
   dispatchHistory?: DispatchRecord[];
+  complaints?: ComplaintTicket[];
+  onResolveComplaint?: (
+    complaintId: string,
+    payload: {
+      status: ComplaintTicket['status'];
+      resolutionType: ComplaintTicket['resolutionType'];
+      refundAmount?: number;
+      adminResponse: string;
+    }
+  ) => void;
   returnRequests?: ReturnRequest[];
   onAcceptReturn?: (returnId: string) => void;
   onDeclineReturn?: (returnId: string) => void;
@@ -112,6 +124,8 @@ export const AdminDispatcherView: React.FC<AdminDispatcherViewProps> = ({
   orderStatusHistory = [],
   driverLocations = [],
   dispatchHistory = [],
+  complaints = [],
+  onResolveComplaint,
   returnRequests = [],
   onAcceptReturn,
   onDeclineReturn,
@@ -1859,6 +1873,126 @@ export const AdminDispatcherView: React.FC<AdminDispatcherViewProps> = ({
                       )}
                     </div>
                   ))}
+              </div>
+            )}
+          </div>
+
+          {/* Komplain Terintegrasi, Refund / Replacement & SLA */}
+          <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/80 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Komplain, Refund/Replacement &amp; SLA</h3>
+                <p className="text-[11px] text-slate-500">Terhubung ke pesanan, bukti POD/komplain, serta batas waktu SLA penyelesaian.</p>
+              </div>
+              <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 self-start sm:self-center">
+                {complaints.filter((c) => c.status !== 'Selesai').length} Aktif / {complaints.length} Total
+              </span>
+            </div>
+
+            {complaints.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-400">
+                Belum ada tiket komplain pelanggan.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {complaints.map((c) => {
+                  const sla = getComplaintSlaStatus(c);
+                  const linkedOrder = orders.find((o) => o.receiptNumber === c.receiptNumber);
+                  const evidenceUrl = c.evidencePhotoUrl || linkedOrder?.proofPhotoUrl;
+                  return (
+                    <div key={c.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="font-bold text-slate-900">{c.ticketNumber} • {c.receiptNumber}</p>
+                          <p className="text-[11px] text-slate-600 font-semibold">{c.complaintType}</p>
+                        </div>
+                        <div className="flex flex-col items-end gap-1">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            c.status === 'Selesai'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : c.status === 'Diproses'
+                                ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                : 'bg-amber-50 text-amber-700 border-amber-200'
+                          }`}>
+                            {c.status}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-full text-[9.5px] font-bold border ${
+                            sla.tone === 'rose'
+                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                              : sla.tone === 'amber'
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          }`}>
+                            {sla.label}
+                          </span>
+                        </div>
+                      </div>
+
+                      <p className="text-[11px] text-slate-700">{c.detail}</p>
+
+                      {evidenceUrl && (
+                        <img
+                          src={evidenceUrl}
+                          alt={`Bukti ${c.ticketNumber}`}
+                          className="w-24 h-16 object-cover rounded-lg border border-slate-300 bg-white"
+                        />
+                      )}
+
+                      {c.resolutionType && (
+                        <p className="text-[11px] font-semibold text-emerald-700">
+                          Hasil: {c.resolutionType}
+                          {c.refundAmount ? ` (Rp ${c.refundAmount.toLocaleString('id-ID')})` : ''}
+                          {c.adminResponse ? ` — ${c.adminResponse}` : ''}
+                        </p>
+                      )}
+
+                      {onResolveComplaint && c.status !== 'Selesai' && (
+                        <div className="grid grid-cols-3 gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onResolveComplaint(c.id, {
+                                status: 'Selesai',
+                                resolutionType: 'Refund',
+                                refundAmount: linkedOrder?.totalCost || 250000,
+                                adminResponse: 'Refund disetujui & pesanan ditandai Returned.',
+                              })
+                            }
+                            className="py-1.5 px-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[10px] cursor-pointer"
+                          >
+                            Refund
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onResolveComplaint(c.id, {
+                                status: 'Selesai',
+                                resolutionType: 'Replacement',
+                                adminResponse: 'Pengiriman ulang (replacement) dijadwalkan.',
+                              })
+                            }
+                            className="py-1.5 px-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[10px] cursor-pointer"
+                          >
+                            Replacement
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onResolveComplaint(c.id, {
+                                status: 'Selesai',
+                                resolutionType: 'Penjelasan',
+                                adminResponse: 'Telah dikonfirmasi bersama penerima & ditutup.',
+                              })
+                            }
+                            className="py-1.5 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] cursor-pointer"
+                          >
+                            Selesaikan
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
