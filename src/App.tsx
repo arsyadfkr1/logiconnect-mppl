@@ -15,7 +15,7 @@ import { DriverPortalView } from './components/DriverPortalView';
 import { AdminDispatcherView } from './components/AdminDispatcherView';
 import { AsyncStateBanner } from './components/AsyncStateBanner';
 import { uploadDeliveryProof } from './lib/storageService';
-import { saveDocument, removeDocument, fetchCollection } from './lib/firestoreService';
+import { saveDocument, removeDocument, fetchCollection, subscribeCollection } from './lib/firestoreService';
 import { showBrowserNotification } from './lib/notificationService';
 import {
   validateVehicleCapacity,
@@ -297,6 +297,33 @@ export function App() {
       active = false;
     };
   }, [syncRetryKey]);
+
+  // Sinkronisasi real-time (onSnapshot) agar state antar portal selalu konsisten
+  useEffect(() => {
+    const unsubscribes = [
+      subscribeCollection<BuyerOrder>('buyerOrders', (items) => {
+        if (items.length > 0) setBuyerOrders(items);
+      }),
+      subscribeCollection<DriverDeliveryStop>('deliveryStops', (items) => {
+        if (items.length > 0) setDeliveryStops(items);
+      }),
+      subscribeCollection<SystemNotification>('notifications', (items) => {
+        if (items.length > 0) {
+          setNotifications([...items].sort((a, b) => b.id.localeCompare(a.id)));
+        }
+      }),
+      subscribeCollection<MasterFleet>('masterFleets', (items) => {
+        if (items.length > 0) setMasterFleets(items);
+      }),
+      subscribeCollection<DispatchRecord>('dispatchHistory', (items) => {
+        setDispatchHistory([...items].sort((a, b) => b.id.localeCompare(a.id)));
+      }),
+    ];
+
+    return () => {
+      unsubscribes.forEach((unsub) => unsub());
+    };
+  }, []);
 
   useEffect(() => {
     const driverProfile = userProfiles.find((user) => user.role === 'driver');
