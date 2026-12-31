@@ -1,0 +1,22 @@
+{
+  "name": "LogiConnect Driver & SCM",
+  "short_name": "LogiConnect",
+  "description": "Portal pengiriman logistik B2B, inspeksi armada, dan bukti serah terima (POD) mobile.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1526",
+  "theme_color": "#059669",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/logoMPPL.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/logoMPPL.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
