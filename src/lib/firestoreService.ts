@@ -5,10 +5,13 @@ import {
   deleteDoc,
   getDocs,
   onSnapshot,
+  runTransaction,
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { getUserFriendlyError } from './asyncError';
+import { bookSharedHubCapacity } from './domainRules';
+import type { SharedHubTrip } from '../types';
 
 /**
  * Menyimpan atau memperbarui satu dokumen di koleksi Cloud Firestore.
@@ -98,5 +101,40 @@ export function subscribeCollection<T>(
     console.error(`[Firestore] Gagal subscribe ${collectionName}:`, msg);
     onError?.(msg);
     return () => {};
+  }
+}
+
+/**
+ * Memesan kapasitas Shared Hub secara atomik menggunakan Firestore Transaction
+ * untuk mencegah race condition saat dua pengguna booking slot secara bersamaan.
+ */
+export async function bookSharedHubTripWithTransaction(
+  tripId: string,
+  requestedKg: number
+): Promise<{ ok: boolean; trip?: SharedHubTrip; error?: string }> {
+  try {
+    const tripRef = doc(db, 'sharedHubTrips', tripId);
+    const result = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(tripRef);
+      if (!snap.exists()) {
+        return { ok: false as const, error: `Trip shared hub ${tripId} tidak ditemukan.` };
+      }
+
+      const currentTrip = snap.data() as SharedHubTrip;
+      const booking = bookSharedHubCapacity(currentTrip, requestedKg);
+      if (!booking.ok || !booking.trip) {
+        return { ok: false as const, error: booking.error || 'Booking kapasitas ditolak.' };
+      }
+
+      const cleanTrip = JSON.parse(JSON.stringify(booking.trip)) as SharedHubTrip;
+      tx.update(tripRef, { ...cleanTrip, updatedAt: serverTimestamp() });
+      return { ok: true as const, trip: cleanTrip };
+    });
+
+    return result;
+  } catch (err) {
+    const msg = getUserFriendlyError(err, 'Transaksi booking shared hub gagal.');
+    console.error(`[Firestore] Transaction booking sharedHubTrips/${tripId} gagal:`, msg);
+    return { ok: false, error: msg };
   }
 }
