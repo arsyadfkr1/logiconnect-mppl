@@ -1,7 +1,22 @@
-﻿@import "tailwindcss";
+@import "tailwindcss";
 
 html {
   scroll-behavior: smooth;
+}
+
+/* Accessibility: clear keyboard focus rings & mobile touch targets */
+:focus-visible {
+  outline: 2px solid #059669;
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  button,
+  select,
+  input[type="text"],
+  input[type="number"] {
+    min-height: 40px;
+  }
 }
 
 body {
