@@ -65,6 +65,10 @@ import {
   recommendBestFleet,
   validateVehicleCapacity,
 } from '../lib/dispatchEngine';
+import { calculateOperationalKpis, calculateEsgFromSharedHub } from '../lib/analyticsEngine';
+import { downloadOrdersAsExcel, openPrintableOrdersPdf } from '../lib/reportExporter';
+import { getMonitoringSnapshot } from '../lib/monitoringService';
+import { INITIAL_SHARED_HUBS } from '../data/mockData';
 
 interface AdminDispatcherViewProps {
   orders: BuyerOrder[];
@@ -525,6 +529,66 @@ export const AdminDispatcherView: React.FC<AdminDispatcherViewProps> = ({
       ========================================================================= */}
       {activeAdminTab === 'analytics' && (
         <div className="space-y-6">
+          {/* Panel Terintegrasi: KPI Operasional, ESG Shared Hub, Export & Monitoring Firebase */}
+          {(() => {
+            const opKpi = calculateOperationalKpis(orders, fleets, INITIAL_SHARED_HUBS);
+            const esg = calculateEsgFromSharedHub(INITIAL_SHARED_HUBS, 265);
+            const mon = getMonitoringSnapshot();
+            return (
+              <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">KPI Operasional, ESG &amp; Monitoring Sistem</h3>
+                    <p className="text-[11px] text-slate-500">Ringkasan metrik lanjutan dari pesanan, armada, shared hub, serta status runtime Firebase.</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => downloadOrdersAsExcel(orders)}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition-colors cursor-pointer"
+                    >
+                      Export Excel (CSV)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openPrintableOrdersPdf(orders)}
+                      className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold transition-colors cursor-pointer"
+                    >
+                      Export PDF
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                  <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/80">
+                    <p className="text-[10px] font-bold text-emerald-700 uppercase">On-Time Delivery</p>
+                    <p className="text-lg font-black text-slate-900 mt-0.5">{opKpi.onTimeDeliveryRate}%</p>
+                    <p className="text-[10px] text-slate-600">Biaya/Km: Rp {opKpi.averageCostPerKm.toLocaleString('id-ID')}</p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200/80">
+                    <p className="text-[10px] font-bold text-blue-700 uppercase">Utilisasi Armada</p>
+                    <p className="text-lg font-black text-slate-900 mt-0.5">{opKpi.fleetUtilizationPercent}%</p>
+                    <p className="text-[10px] text-slate-600">Shared Hub: Rp {opKpi.totalSharedHubCost.toLocaleString('id-ID')}</p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-teal-50/70 border border-teal-200/80">
+                    <p className="text-[10px] font-bold text-teal-700 uppercase">ESG Emisi Dihemat</p>
+                    <p className="text-lg font-black text-slate-900 mt-0.5">{esg.emissionSavedKgCo2} Kg CO₂</p>
+                    <p className="text-[10px] text-slate-600">Hemat {esg.emissionSavedPercent}% • Rp {esg.estimatedCostSavedRp.toLocaleString('id-ID')}</p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <p className="text-[10px] font-bold text-slate-600 uppercase">Monitoring Firebase</p>
+                    <p className="text-lg font-black text-slate-900 mt-0.5">
+                      {mon.usage.firestoreErrors + mon.usage.storageErrors === 0 ? 'Sehat ✓' : `${mon.usage.firestoreErrors + mon.usage.storageErrors} Error`}
+                    </p>
+                    <p className="text-[10px] text-slate-600">
+                      FS: {mon.usage.firestoreOps} ops • ST: {mon.usage.storageOps} ops
+                    </p>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* 4 Sleek Clickable Metric KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* Card 1: Delivered */}
