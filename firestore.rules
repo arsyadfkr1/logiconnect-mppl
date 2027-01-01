@@ -1,0 +1,377 @@
+rules_version = '2';
+
+// ===============================================================
+// LogiConnect MPPL - Cloud Firestore Security Rules (Prototype)
+// ===============================================================
+// Catatan Audit MPPL:
+// File ini adalah prototype aturan keamanan berbasis Role-Based Access
+// Control (RBAC) dengan prinsip default-deny dan validasi skema di kedua
+// operasi create & update (Validator Function Pattern).
+// Harap review dan uji di Firebase Emulator sebelum deploy ke produksi.
+// ===============================================================
+//
+// Assumed Data Models / Model Data yang Diasumsikan:
+// 1. users/{userId}: role ('buyer'|'driver'|'admin'), email, name, phone, ...
+// 2. buyerOrders/{orderId}: id, receiptNumber, senderName, status, paymentStatus, assignedFleetPlate, ...
+// 3. complaints/{complaintId}: id, ticketNumber, receiptNumber, status, resolutionType, ...
+// 4. deliveryStops/{stopId}: id, orderId, receiptNumber, status, proofPhotoUrl, deliveryGps, recipientSignatureUrl, ...
+// 5. masterClients/{clientId}: id, companyName, picName, phone, email, city, address, clientType, status
+// 6. masterFleets/{fleetId}: id, plateNumber, vehicleType, driverName, maxCapacityKg, currentLoadKg, isAvailable, status
+// 7. masterTariffs/{tariffId}: id, zoneRoute, originCity, destinationCity, ratePerKm, extraRatePerKg, minWeightKg
+// 8. vehicleInspections/{inspectionId}: id, tiresChecked, fuelChecked, brakesChecked, isPassed, ...
+// 9. orderStatusHistory/{historyId}: id, orderId, status, ... (append-only audit log)
+// 10. returns/{returnId}: id, orderId, receiptNumber, status, ...
+// 11. driverLocations/{driverId}: id, lat, lng, ...
+// 12. dispatchHistory/{dispatchId}: id, orderId, fleetId, fleetPlate, driverName, status, ...
+// 13. notifications/{notificationId}: id, title, message, read, ...
+// 14. sharedHubTrips/{tripId}: id, capacity/booking fields, ...
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------------
+    // Helper Functions: Authentication & RBAC
+    // ---------------------------------------------------------------
+
+    // Check if the request comes from an authenticated Firebase Auth user
+    // Cek apakah pengguna sudah login melalui Firebase Authentication
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Fetch the signed-in user's profile document from `users/{uid}`
+    // Ambil dokumen profil pengguna yang sedang login
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    // Check if the signed-in user has a specific role (stored in users doc or custom claim)
+    // Cek peran pengguna dari dokumen `users/{uid}` atau custom claim token
+    function hasRole(role) {
+      return isSignedIn() && (
+        request.auth.token.role == role ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          userDoc().data.role == role)
+      );
+    }
+
+    function isAdmin() {
+      return hasRole('admin');
+    }
+
+    function isDriver() {
+      return hasRole('driver');
+    }
+
+    function isBuyer() {
+      return hasRole('buyer');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // ---------------------------------------------------------------
+    // Helper Functions: Validation & Integrity
+    // ---------------------------------------------------------------
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string &&
+        request.resource.data[field].size() >= minLen &&
+        request.resource.data[field].size() <= maxLen;
+    }
+
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+        request.resource.data[field] == null ||
+        (request.resource.data[field] is string &&
+          request.resource.data[field].size() >= minLen &&
+          request.resource.data[field].size() <= maxLen);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isNonNegativeNumber(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    function isValidId(docId) {
+      return !('id' in request.resource.data) ||
+        (request.resource.data.id is string &&
+          request.resource.data.id == docId &&
+          request.resource.data.id.size() > 0 &&
+          request.resource.data.id.size() <= 128);
+    }
+
+    // ---------------------------------------------------------------
+    // Domain Validators (Used in BOTH create and update)
+    // Validator Domain (Wajib dipanggil pada create & update)
+    // ---------------------------------------------------------------
+
+    function isValidUserProfile(data) {
+      return hasRequiredFields(['role', 'email']) &&
+        data.role in ['buyer', 'driver', 'admin'] &&
+        isValidEmail(data.email) &&
+        isValidOptionalString('name', 1, 120) &&
+        isValidOptionalString('phone', 0, 32);
+    }
+
+    function isValidBuyerOrder(data) {
+      return hasRequiredFields(['receiptNumber', 'senderName', 'status']) &&
+        validStringLength('receiptNumber', 1, 64) &&
+        validStringLength('senderName', 1, 120) &&
+        data.status in [
+          'Pending',
+          'Dikemas',
+          'Dispatched',
+          'In Transit',
+          'Delivered',
+          'Mengajukan Pembatalan',
+          'Canceled',
+          'Returned'
+        ] &&
+        (!('paymentStatus' in data) || data.paymentStatus in ['pending', 'paid', 'expired']) &&
+        (!('cargoWeightKg' in data) || isNonNegativeNumber(data.cargoWeightKg)) &&
+        (!('totalCost' in data) || isNonNegativeNumber(data.totalCost)) &&
+        isValidOptionalString('assignedFleetPlate', 0, 32) &&
+        isValidOptionalString('cancelReason', 0, 500) &&
+        isValidOptionalString('failedReason', 0, 500);
+    }
+
+    function isValidComplaint(data) {
+      return hasRequiredFields(['ticketNumber', 'receiptNumber', 'status']) &&
+        validStringLength('ticketNumber', 1, 64) &&
+        validStringLength('receiptNumber', 1, 64) &&
+        data.status in ['Open', 'Diproses', 'Selesai'] &&
+        (!('resolutionType' in data) || data.resolutionType in ['Refund', 'Replacement', 'Penjelasan', 'Lainnya']) &&
+        isValidOptionalString('detail', 0, 2000) &&
+        isValidOptionalString('adminResponse', 0, 2000);
+    }
+
+    function isValidDeliveryStop(data) {
+      return hasRequiredFields(['orderId', 'receiptNumber', 'status']) &&
+        validStringLength('orderId', 1, 128) &&
+        validStringLength('receiptNumber', 1, 64) &&
+        data.status in ['Menuju Lokasi', 'Pesanan Diantar', 'Gagal Diantar', 'Pending'] &&
+        isValidOptionalString('proofPhotoUrl', 0, 2048) &&
+        isValidOptionalString('recipientSignatureUrl', 0, 2048) &&
+        isValidOptionalString('failedReason', 0, 500);
+    }
+
+    function isValidMasterClient(data) {
+      return hasRequiredFields(['companyName', 'status']) &&
+        validStringLength('companyName', 1, 200) &&
+        data.status in ['Aktif', 'Nonaktif'] &&
+        (!('email' in data) || data.email == '' || isValidEmail(data.email));
+    }
+
+    function isValidMasterFleet(data) {
+      return hasRequiredFields(['plateNumber', 'vehicleType', 'maxCapacityKg', 'status']) &&
+        validStringLength('plateNumber', 1, 32) &&
+        validStringLength('vehicleType', 1, 80) &&
+        isNonNegativeNumber(data.maxCapacityKg) &&
+        (!('currentLoadKg' in data) || isNonNegativeNumber(data.currentLoadKg)) &&
+        data.status in ['Beroperasi', 'Standby', 'Maintenance'];
+    }
+
+    function isValidMasterTariff(data) {
+      return hasRequiredFields(['zoneRoute', 'ratePerKm']) &&
+        validStringLength('zoneRoute', 1, 200) &&
+        isNonNegativeNumber(data.ratePerKm) &&
+        (!('extraRatePerKg' in data) || isNonNegativeNumber(data.extraRatePerKg)) &&
+        (!('minWeightKg' in data) || isNonNegativeNumber(data.minWeightKg));
+    }
+
+    function isValidDispatchRecord(data) {
+      return hasRequiredFields(['orderId', 'fleetId', 'status']) &&
+        validStringLength('orderId', 1, 128) &&
+        validStringLength('fleetId', 1, 128) &&
+        data.status in ['Berhasil', 'Ditolak'];
+    }
+
+    function isValidVehicleInspection(data) {
+      return data is map &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        (!('isPassed' in data) || data.isPassed is bool);
+    }
+
+    function isValidOrderStatusHistory(data) {
+      return hasRequiredFields(['orderId', 'status']) &&
+        validStringLength('orderId', 1, 128) &&
+        validStringLength('status', 1, 64);
+    }
+
+    function isValidReturnRequest(data) {
+      return data is map &&
+        isValidOptionalString('orderId', 1, 128) &&
+        isValidOptionalString('receiptNumber', 1, 64) &&
+        isValidOptionalString('status', 1, 64) &&
+        isValidOptionalString('reason', 0, 1000);
+    }
+
+    function isValidDriverLocation(data) {
+      return data is map &&
+        (!('lat' in data) || (data.lat is int || data.lat is float)) &&
+        (!('lng' in data) || (data.lng is int || data.lng is float));
+    }
+
+    function isValidNotification(data) {
+      return data is map &&
+        isValidOptionalString('title', 0, 200) &&
+        isValidOptionalString('message', 0, 2000) &&
+        (!('read' in data) || data.read is bool);
+    }
+
+    function isValidSharedHubTrip(data) {
+      return data is map &&
+        (!('bookedCapacityKg' in data) || isNonNegativeNumber(data.bookedCapacityKg)) &&
+        (!('maxCapacityKg' in data) || isNonNegativeNumber(data.maxCapacityKg));
+    }
+
+    // ---------------------------------------------------------------
+    // Collection Rules / Aturan Akses per Koleksi
+    // ---------------------------------------------------------------
+
+    // Users / Profil Pengguna (PII: email, phone)
+    // - Hanya pemilik dokumen atau admin yang dapat membaca.
+    // - User baru hanya boleh membuat profil dengan role 'buyer' (anti privilege escalation).
+    // - User tidak boleh mengubah field `role` sendiri.
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isValidUserProfile(request.resource.data) &&
+        (
+          (isOwner(userId) && request.resource.data.role == 'buyer') ||
+          isAdmin()
+        );
+      allow update: if isValidUserProfile(request.resource.data) &&
+        (
+          (isOwner(userId) && areImmutableFieldsUnchanged(['role', 'email'])) ||
+          isAdmin()
+        );
+      allow delete: if isAdmin();
+    }
+
+    // Master Data (Read: Signed-in, Write: Admin ONLY)
+    // Data Master: hanya Admin yang boleh menambah, mengubah, atau menghapus.
+    match /masterClients/{clientId} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin() && isValidId(clientId) && isValidMasterClient(request.resource.data);
+      allow update: if isAdmin() && isValidId(clientId) && isValidMasterClient(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /masterFleets/{fleetId} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin() && isValidId(fleetId) && isValidMasterFleet(request.resource.data);
+      allow update: if isAdmin() && isValidId(fleetId) && isValidMasterFleet(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /masterTariffs/{tariffId} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin() && isValidId(tariffId) && isValidMasterTariff(request.resource.data);
+      allow update: if isAdmin() && isValidId(tariffId) && isValidMasterTariff(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /dispatchHistory/{dispatchId} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin() && isValidId(dispatchId) && isValidDispatchRecord(request.resource.data);
+      allow update: if isAdmin() && isValidId(dispatchId) && isValidDispatchRecord(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Driver Operations / Operasional Pengemudi
+    match /deliveryStops/{stopId} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin() && isValidId(stopId) && isValidDeliveryStop(request.resource.data);
+      allow update: if (isDriver() || isAdmin()) && isValidId(stopId) && isValidDeliveryStop(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /vehicleInspections/{inspectionId} {
+      allow read: if isSignedIn();
+      allow create: if (isDriver() || isAdmin()) && isValidId(inspectionId) && isValidVehicleInspection(request.resource.data);
+      allow update: if (isDriver() || isAdmin()) && isValidId(inspectionId) && isValidVehicleInspection(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /driverLocations/{driverId} {
+      allow read: if isSignedIn();
+      allow create: if (isDriver() || isAdmin()) && isValidDriverLocation(request.resource.data);
+      allow update: if (isDriver() || isAdmin()) && isValidDriverLocation(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Orders & Fulfillment / Pesanan Pembeli
+    match /buyerOrders/{orderId} {
+      allow read: if isSignedIn();
+      allow create: if (isBuyer() || isAdmin()) && isValidId(orderId) && isValidBuyerOrder(request.resource.data);
+      allow update: if isValidId(orderId) && isValidBuyerOrder(request.resource.data) && (
+        isAdmin() ||
+        isDriver() ||
+        isBuyer()
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Complaints & Returns / Komplain & Retur
+    match /complaints/{complaintId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(complaintId) && isValidComplaint(request.resource.data);
+      allow update: if isAdmin() && isValidId(complaintId) && isValidComplaint(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /returns/{returnId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(returnId) && isValidReturnRequest(request.resource.data);
+      allow update: if isAdmin() && isValidId(returnId) && isValidReturnRequest(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Append-Only Audit Log / Riwayat Status Pesanan
+    match /orderStatusHistory/{historyId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(historyId) && isValidOrderStatusHistory(request.resource.data);
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // Notifications / Notifikasi Sistem
+    match /notifications/{notificationId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(notificationId) && isValidNotification(request.resource.data);
+      allow update: if isSignedIn() && isValidId(notificationId) && isValidNotification(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Shared Hub Trips / Konsolidasi Muatan Bersama
+    match /sharedHubTrips/{tripId} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin() && isValidId(tripId) && isValidSharedHubTrip(request.resource.data);
+      allow update: if isSignedIn() && isValidId(tripId) && isValidSharedHubTrip(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // ---------------------------------------------------------------
+    // Default Deny Fallback / Tolak Semua Akses Lainnya
+    // ---------------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
