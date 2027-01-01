@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Package, 
   MapPin, 
@@ -29,6 +29,7 @@ import {
   Navigation,
   ExternalLink,
   MessageCircle,
+  Camera,
   Plus,
   Trash2
 } from 'lucide-react';
@@ -110,6 +111,13 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
       setTrackedOrder(matched);
     }
   }, [externalTrackQuery, orders]);
+
+  useEffect(() => {
+    setTrackedOrder((currentOrder) => {
+      if (!currentOrder) return currentOrder;
+      return orders.find((order) => order.id === currentOrder.id) || currentOrder;
+    });
+  }, [orders]);
 
   // 3. History Filter State
   const [historyStatusFilter, setHistoryStatusFilter] = useState<string>('Semua');
@@ -984,6 +992,40 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
               </div>
             </div>
           </div>
+
+          {trackedOrder.proofPhotoUrl && (
+            <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 flex flex-col sm:flex-row items-start sm:items-center gap-4">
+              <img
+                src={trackedOrder.proofPhotoUrl}
+                alt="Bukti serah terima pengiriman"
+                className="w-full sm:w-40 h-28 rounded-xl object-cover border border-emerald-300 bg-white"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <Camera className="w-4 h-4 text-emerald-700" />
+                  <h4 className="text-xs font-bold text-slate-900">Bukti Serah Terima Pengiriman</h4>
+                </div>
+                <p className="text-[11px] text-slate-600 mt-1">
+                  Foto bukti telah diterima dari driver untuk pesanan ini.
+                </p>
+                <span className={`inline-block mt-2 px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+                  trackedOrder.proofStatus === 'Accepted'
+                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                    : 'bg-rose-100 text-rose-800 border-rose-300'
+                }`}>
+                  {trackedOrder.proofStatus || 'Accepted'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => window.open(trackedOrder.proofPhotoUrl, '_blank', 'noopener,noreferrer')}
+                className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-bold flex items-center gap-1.5"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Lihat Foto
+              </button>
+            </div>
+          )}
 
           {/* Map Simulation & Rincian Pengiriman */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-2">
