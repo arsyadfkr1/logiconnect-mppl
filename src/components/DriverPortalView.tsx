@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import type { DriverDeliveryStop, VehicleInspection, VehicleInspectionRecord, UserProfileRecord } from '../types';
+import { optimizeStopsByTier } from '../lib/routeOptimizer';
 
 interface DriverPortalViewProps {
   stops: DriverDeliveryStop[];
@@ -532,6 +533,33 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
       ========================================================================= */}
       {activeDriverTab === 'route' && (
         <div className="space-y-6">
+          {/* Optimasi Rute Berjenjang (3 Tier Jarak) */}
+          {(() => {
+            const tiers = optimizeStopsByTier(stops);
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {tiers.map((tier) => (
+                  <div
+                    key={tier.tierName}
+                    className="bg-white rounded-xl p-3.5 border border-slate-200/80 shadow-xs flex items-center justify-between gap-2"
+                  >
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                        {tier.tierName}
+                      </p>
+                      <p className="text-xs text-slate-600 mt-0.5">
+                        Total Muatan: <strong className="text-slate-900">{tier.totalWeightKg.toLocaleString('id-ID')} Kg</strong>
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 text-xs font-black shrink-0">
+                      {tier.stops.length} Titik
+                    </span>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+
           {/* Mini Route Map Visual Interaktif (Sesuai Spreadsheet: "Map dengan pengurutan jarak terdekat sampai terjauh") */}
           <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs space-y-3.5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
