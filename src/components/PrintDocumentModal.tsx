@@ -1,4 +1,4 @@
-﻿import React from 'react';
+import React from 'react';
 import { Printer, X, ShieldCheck, QrCode, CheckCircle2, Truck, Building2, Leaf, BarChart3 } from 'lucide-react';
 import { Waybill, PurchaseOrder, Supplier } from '../types';
 import { formatIDR } from '../utils/formatters';
